@@ -94,3 +94,27 @@ def holding_value(position_id: int):
             status_code=500,
             detail="The database lookup failed"
         )
+
+
+@router.get("/values")
+def holdings_value():
+    try:
+        holdings_values = service.get_holdings_value_all()
+        rows = []
+        for holding_value in holdings_values:
+            priced = holding_value.value is not None
+            rows.append({
+                "position_id" : holding_value.position_id,
+                "symbol" : holding_value.symbol,
+                "status" : "priced" if priced else "unavailable",
+                "value" : str(holding_value.value) if priced else None,
+                "currency" : holding_value.currency,
+                "as_of" : holding_value.as_of if priced else None,
+                "source" : holding_value.source if priced else None
+            })
+        return {"holdings" : rows}
+    except sqlite3.Error as e:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to load opening positions"
+        )

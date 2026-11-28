@@ -363,6 +363,51 @@ body[data-view="overview"] h1 {
 }
 .accounts-panel .count { border-color: var(--violet-edge); background: var(--violet-tint); color: var(--violet); }
 .holding-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.valuation-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 16px;
+    margin: 0 var(--pad) 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--violet-edge);
+    border-radius: 9px;
+    background:
+        radial-gradient(ellipse at 0 0, #49316a, transparent 65%),
+        linear-gradient(108deg, #241a3c, #151a31);
+}
+.valuation-intro { display: flex; align-items: center; gap: 10px; }
+.valuation-intro .asset-icon {
+    width: 34px;
+    height: 34px;
+    color: var(--violet);
+    background: #35224e;
+    border-color: var(--violet-edge);
+}
+.valuation-title { font-size: 13px; font-weight: 650; }
+.valuation-intro .subtext { font-size: 12px; }
+#refresh-all-values {
+    color: #1a102b;
+    border-color: #e5d3ff;
+    background: linear-gradient(115deg, #e0c9ff, #bfa6ff);
+    box-shadow: 0 0 16px #a174f333;
+}
+#refresh-all-values:not(:disabled):hover { color: #1a102b; background: #ecddff; border-color: #f5ecff; }
+#refresh-all-values.is-loading .icon { display: none; }
+.valuation-toolbar .status, .valuation-coverage { grid-column: 1 / -1; }
+.valuation-toolbar .status[data-state="partial"] { color: var(--amber); }
+.valuation-coverage {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 4px;
+    border: 0;
+    border-radius: 4px;
+    background: #473753;
+    accent-color: var(--violet);
+}
+.valuation-coverage::-webkit-progress-bar { border-radius: 4px; background: #473753; }
+.valuation-coverage::-webkit-progress-value { border-radius: 4px; background: var(--violet); }
 .quote-help { padding: 0 var(--pad) 13px; color: var(--muted); font-size: 12px; }
 .mobile-hint { display: none; }
 .table-scroll { max-width: 100%; overflow-x: auto; scrollbar-color: var(--control) var(--inset); }
@@ -583,6 +628,8 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
     .metric-value { font-size: 23px; }
     .form-body, .account-create-row { grid-template-columns: minmax(0, 1fr); }
     .form-body .button, .account-create-row .button { width: 100%; }
+    .valuation-toolbar { grid-template-columns: minmax(0, 1fr); }
+    #refresh-all-values { width: 100%; }
     input[type="text"], select { font-size: 16px; }
     .button.small, .button.quiet.value-refresh, select.filter { min-height: 39px; }
 }
@@ -709,6 +756,17 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
           </select>
           <button id="refresh-all-prices" class="button quiet small" type="button" disabled>Refresh all prices</button>
         </div>
+      </div>
+      <div class="valuation-toolbar">
+        <div class="valuation-intro">
+          <span class="asset-icon" aria-hidden="true"><svg class="icon"><use href="#i-table"/></svg></span>
+          <div><p class="valuation-title">Batch valuation</p><p class="subtext">Refreshes recorded holdings across all accounts.</p></div>
+        </div>
+        <button id="refresh-all-values" class="button" type="button" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Refresh all values</span>
+        </button>
+        <progress id="valuation-coverage" class="valuation-coverage" aria-label="Holdings priced in the latest batch" hidden></progress>
+        <p id="valuation-status" class="status" role="status"></p>
       </div>
       <p class="quote-help">Prices and holding values refresh on demand and show the time of the quote used.<span class="mobile-hint">Scroll across the table to see shares and holding values.</span></p>
       <div class="table-scroll" tabindex="0" role="region" aria-labelledby="positions-title">
@@ -962,7 +1020,7 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
         }
         const empty = document.getElementById("positions-empty");
         empty.hidden = positions.length > 0;
-        document.getElementById("refresh-all-prices").disabled = batchRefreshing || openingPositions.length === 0;
+        syncBatchButtons();
         empty.textContent = accountFilter.value ? "No opening positions in this account yet." : "No opening positions yet. Add your first holding to get started.";
         document.getElementById("positions-summary").textContent = `${positions.length} opening position${positions.length === 1 ? "" : "s"} shown`;
     }
@@ -1039,6 +1097,7 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
     // Valuations belong to a saved position, including when accounts share a symbol.
     const holdingValues = new Map();
     let batchRefreshing = false;
+    let valueBatchPending = false;
     const quoteTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
     function isPositiveDecimalString(value) {
@@ -1091,16 +1150,39 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
         status.dataset.state = error ? (snapshot ? "stale" : "error") : "";
         button.textContent = pending ? "Fetching…" : "Refresh value";
         button.classList.toggle("is-loading", Boolean(pending));
-        button.setAttribute("aria-disabled", String(Boolean(pending)));
+        button.setAttribute("aria-disabled", String(Boolean(pending) || valueBatchPending));
+    }
+
+    function markHoldingValueUnavailable(positionId, message) {
+        const snapshot = holdingValues.get(positionId)?.snapshot;
+        holdingValues.set(positionId, {
+            snapshot,
+            error: snapshot ? `${message} Showing previous value.` : message
+        });
+    }
+
+    function paintVisibleHoldingValues() {
+        document.querySelectorAll("[data-value-position]").forEach(cell => {
+            paintHoldingValue(cell, holdingValues.get(Number(cell.dataset.valuePosition)));
+        });
+    }
+
+    function syncBatchButtons() {
+        const blocked = batchRefreshing || valueBatchPending || !openingPositions.length;
+        document.getElementById("refresh-all-prices").disabled = blocked;
+        document.getElementById("refresh-all-values").disabled = blocked
+            || [...quoteStates.values()].some(state => state.pending)
+            || [...holdingValues.values()].some(state => state.pending);
     }
 
     async function refreshHoldingValue({ position_id: positionId, symbol }) {
         const previous = holdingValues.get(positionId);
-        if (previous?.pending || !Number.isSafeInteger(positionId)) return;
+        if (valueBatchPending || previous?.pending || !Number.isSafeInteger(positionId)) return;
         const cellId = `holding-value-${positionId}`;
         const pending = { snapshot: previous?.snapshot, pending: true };
         holdingValues.set(positionId, pending);
         paintHoldingValue(document.getElementById(cellId), pending);
+        syncBatchButtons();
 
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
@@ -1121,14 +1203,91 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
         } catch (error) {
             const message = error.name === "AbortError" ? "Value request timed out."
                 : error instanceof TypeError || error instanceof SyntaxError ? "Value unavailable. Try again later." : error.message;
-            holdingValues.set(positionId, {
-                snapshot: previous?.snapshot,
-                error: previous?.snapshot ? `${message} Showing previous value.` : message
-            });
+            markHoldingValueUnavailable(positionId, message);
         } finally {
             clearTimeout(timeout);
             const cell = document.getElementById(cellId);
             if (cell) paintHoldingValue(cell, holdingValues.get(positionId));
+            syncBatchButtons();
+        }
+    }
+
+    function validateBatchValuation(payload) {
+        const invalid = "The valuation response could not be verified.";
+        if (!Array.isArray(payload?.holdings)) throw new Error(invalid);
+        const symbols = new Map(openingPositions.map(position => [position.position_id, position.symbol]));
+        const seen = new Set();
+        for (const row of payload.holdings) {
+            const positionId = row?.position_id;
+            if (!Number.isSafeInteger(positionId) || seen.has(positionId) || typeof row.symbol !== "string"
+                || (symbols.has(positionId) && symbols.get(positionId) !== row.symbol)) {
+                throw new Error(invalid);
+            }
+            if (row.status === "priced") {
+                if (!hasQuoteMetadata(row, row.symbol) || !isPositiveDecimalString(row.value)) throw new Error(invalid);
+            } else if (row.status !== "unavailable" || row.value !== null) {
+                throw new Error(invalid);
+            }
+            seen.add(positionId);
+        }
+        return payload.holdings;
+    }
+
+    async function refreshAllValues() {
+        const button = document.getElementById("refresh-all-values");
+        if (button.disabled) return;
+        const label = button.querySelector("span");
+        const coverage = document.getElementById("valuation-coverage");
+        valueBatchPending = true;
+        coverage.hidden = true;
+        label.textContent = "Refreshing values…";
+        button.classList.add("is-loading");
+        button.setAttribute("aria-busy", "true");
+        setStatus("valuation-status", "Fetching quotes for all accounts…");
+        paintQuotes();
+        paintVisibleHoldingValues();
+        const controller = new AbortController();
+        // Finnhub requests run sequentially on the backend, with up to ten seconds per symbol.
+        const symbolCount = new Set(openingPositions.map(position => position.symbol)).size;
+        const timeout = setTimeout(() => controller.abort(), 15000 + 10000 * symbolCount);
+
+        try {
+            const response = await fetch("/api/v1/holdings/values", { signal: controller.signal });
+            if (!response.ok) {
+                throw new Error(response.status === 429 ? "Quote limit reached. Try again later."
+                    : "Values could not be refreshed. Try again later.");
+            }
+            const rows = validateBatchValuation(await response.json());
+            let priced = 0;
+            for (const row of rows) {
+                if (row.status === "priced") {
+                    holdingValues.set(row.position_id, { snapshot: row });
+                    priced++;
+                } else {
+                    markHoldingValueUnavailable(row.position_id, "Quote unavailable.");
+                }
+            }
+            const unavailable = rows.length - priced;
+            coverage.max = Math.max(1, rows.length);
+            coverage.value = priced;
+            coverage.hidden = !rows.length;
+            const message = rows.length ? `${priced} priced · ${unavailable} unavailable` : "No recorded holdings to value.";
+            setStatus("valuation-status", message, unavailable ? "partial" : "success");
+        } catch (error) {
+            const message = error.name === "AbortError" ? "The value refresh timed out."
+                : error instanceof TypeError || error instanceof SyntaxError ? "Values could not be refreshed. Try again later." : error.message;
+            for (const { position_id: id } of openingPositions) {
+                if (holdingValues.get(id)?.snapshot) markHoldingValueUnavailable(id, "Batch refresh failed.");
+            }
+            setStatus("valuation-status", message, "error");
+        } finally {
+            clearTimeout(timeout);
+            valueBatchPending = false;
+            label.textContent = "Refresh all values";
+            button.classList.remove("is-loading");
+            button.removeAttribute("aria-busy");
+            paintQuotes();
+            paintVisibleHoldingValues();
         }
     }
 
@@ -1165,7 +1324,7 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
         button.setAttribute("aria-label", `Refresh price for ${symbol}`);
         button.textContent = state?.pending ? "Fetching…" : "Refresh price";
         button.classList.toggle("is-loading", Boolean(state?.pending));
-        button.disabled = Boolean(state?.pending) || batchRefreshing;
+        button.disabled = Boolean(state?.pending) || batchRefreshing || valueBatchPending;
         button.addEventListener("click", () => refreshPrice(symbol));
         cell.append(button);
         return cell;
@@ -1179,11 +1338,11 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
             cell.replaceWith(replacement);
             if (active) replacement.querySelector("button").focus();
         });
-        document.getElementById("refresh-all-prices").disabled = batchRefreshing || !openingPositions.length;
+        syncBatchButtons();
     }
 
     async function refreshPrice(symbol, inBatch = false) {
-        if (quoteStates.get(symbol)?.pending || (batchRefreshing && !inBatch)) return { skipped: true };
+        if (valueBatchPending || quoteStates.get(symbol)?.pending || (batchRefreshing && !inBatch)) return { skipped: true };
         const previous = quoteStates.get(symbol)?.quote;
         quoteStates.set(symbol, { quote: previous, pending: true });
         paintQuotes();
@@ -1222,7 +1381,7 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
     }
 
     async function refreshAllPrices() {
-        if (batchRefreshing || !openingPositions.length) return;
+        if (valueBatchPending || batchRefreshing || !openingPositions.length) return;
         if ([...quoteStates.values()].some(state => state.pending)) {
             setStatus("quote-status", "Wait for the current price request to finish, then refresh all.");
             return;
@@ -1242,8 +1401,6 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
                 processed++;
                 if (result.ok) updated++; else failed++;
                 if (result.stop) break;
-                // Sequential, paced requests avoid a burst; no retries or automatic polling.
-                if (processed < symbols.length) await new Promise(resolve => setTimeout(resolve, 1200));
             }
             const skipped = symbols.length - processed;
             setStatus("quote-status", `${updated} updated, ${failed} unavailable${skipped ? `, ${skipped} not requested after a provider error` : ""}. Across all accounts; previous quotes are retained if refresh fails.`, failed || skipped ? "error" : "success");
@@ -1256,6 +1413,7 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
         }
     }
     document.getElementById("refresh-all-prices").addEventListener("click", refreshAllPrices);
+    document.getElementById("refresh-all-values").addEventListener("click", refreshAllValues);
 
     document.getElementById("load-accounts").addEventListener("click", () => loadAccounts());
     document.getElementById("account-form").addEventListener("submit", createAccount);

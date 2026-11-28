@@ -3,7 +3,7 @@ from decimal import Decimal
 from repository.accounts import list_accounts, open_account as insert_account
 from portfolio.quantity import convert_shares_to_millionths, convert_millionths_to_shares
 from repository.holdings import insert_opening_position_in_database, list_opening_positions, get_holding
-from portfolio.errors import InvalidAccountNameError, InvalidQuantityError, InvalidPositionIdError
+from portfolio.errors import InvalidAccountNameError, InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError
 from portfolio.models import Holding, Quote, HoldingValue
 from integrations.finnhub import fetch_quote
 
@@ -58,5 +58,43 @@ def get_holding_value(position_id : int) -> HoldingValue:
         value = holding_value,
         currency = quote.currency,
         as_of = quote.as_of,
-        source = quote.source
+        source = quote.source,
+        position_id = holding.position_id
     )
+
+def get_holdings_value_all() -> list[HoldingValue]:
+    positions = list_opening_positions()
+    symbols = set()
+    for pos in positions:
+        symbols.add(pos[3])
+    quote_map = {}
+    holdings_value = []
+    for symbol in symbols:
+        try:
+            quote = fetch_quote(str(symbol))
+            quote_map[symbol] = quote
+        except FinnHubAPIError as e:
+            quote_map[symbol] = None
+
+    for position_id, account_id, account_name, symbol, quantity_micros in positions:
+        cur_quote = quote_map[symbol]
+        if cur_quote is None:
+            holding = HoldingValue(
+                symbol = symbol,
+                value = None,
+                currency = "USD",
+                as_of = None,
+                source = None,
+                position_id = position_id
+            )
+        else:
+            holding = HoldingValue(
+                symbol=symbol,
+                value = cur_quote.price * Decimal(convert_millionths_to_shares(quantity_micros)),
+                currency = cur_quote.currency,
+                as_of = cur_quote.as_of,
+                source = cur_quote.source,
+                position_id = position_id
+            )
+        holdings_value.append(holding)
+    return holdings_value

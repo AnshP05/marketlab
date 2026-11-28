@@ -20,7 +20,8 @@ class Holding:
 @dataclass
 class HoldingValue:
     symbol : str
-    value : Decimal
+    value : Decimal | None
     currency : str
-    as_of : datetime
-    source : str
+    as_of : datetime | None
+    source : str | None
+    position_id : int

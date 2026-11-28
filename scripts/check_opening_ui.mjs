@@ -2,7 +2,7 @@
 // Starts only owned loopback processes and never opens the portfolio database.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,9 @@ const artifacts = await mkdtemp(join(tmpdir(), 'marketlab-ui-check-'));
 const fixture = join(artifacts, 'fixture');
 await mkdir(fixture);
 const database = join(fixture, 'synthetic.db');
+const providerCalls = join(fixture, 'provider-calls.txt');
+const unavailableSymbols = join(fixture, 'unavailable-symbols.txt');
+await writeFile(unavailableSymbols, '');
 const children = new Set();
 let socket;
 let server;
@@ -52,13 +55,21 @@ from app.main import app
 # Test-only provider fixture. Never load a real key or contact Finnhub.
 import os, io
 from integrations import finnhub
+from urllib.parse import parse_qs, urlsplit
 os.environ['FINNHUB_API_KEY'] = 'synthetic-test-key'
-finnhub.urlopen = lambda request, timeout: io.BytesIO(b'{"c":12.34567890123456789,"t":1767225600}')
+def synthetic_quote(request, timeout):
+    symbol = parse_qs(urlsplit(request.full_url).query)['symbol'][0]
+    with Path(sys.argv[2]).open('a') as calls:
+        print(symbol, file=calls)
+    if symbol in Path(sys.argv[3]).read_text().splitlines():
+        return io.BytesIO(b'{"c":0,"t":0}')
+    return io.BytesIO(b'{"c":12.34567890123456789,"t":1767225600}')
+finnhub.urlopen = synthetic_quote
 import uvicorn
 uvicorn.run(app, host='127.0.0.1', port=0, log_level='info')
 `;
 async function startBackend() {
-    return start(python, ['-B', '-c', bootstrap, database], /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, join(root, 'backend'));
+    return start(python, ['-B', '-c', bootstrap, database, providerCalls, unavailableSymbols], /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, join(root, 'backend'));
 }
 let nextId = 0;
 const pending = new Map();
@@ -312,7 +323,7 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.equal(await evaluate(`document.querySelectorAll('.quantity').length`),savedRows);
     console.log('PASS: real quote route with synthetic provider, exact price strings/as-of, shared ticker snapshots, deduplicated batch, stale-quote/error feedback and quota stop.');
 
-    // The quote actions leave holding values blank. Valuation is explicitly requested per position.
+    // The quote actions leave holding values blank until a valuation is requested.
     assert.ok(await evaluate(`Array.from(document.querySelectorAll('.holding-value-amount'), amount=>amount.textContent).every(amount=>amount==='—')`));
     const [firstValueId, secondValueId] = await evaluate(`Array.from(document.querySelectorAll('[data-quote-cell="SYNTHA"]'),
         cell=>cell.parentElement.querySelector('[data-value-position]').dataset.valuePosition)`);
@@ -356,6 +367,53 @@ with sqlite3.connect(sys.argv[1]) as connection:
     await evaluate(`globalThis.fetch=quoteOriginalFetch;${firstValueCell}.querySelector('button').click()`);
     await until(`${firstValueCell}.querySelector('button').getAttribute('aria-disabled')==='false'`);
     console.log('PASS: position-ID valuation, pending duplicate guard, account filtering, exact fractional values and failure states.');
+
+    // Start a real batch with one account visible. Two previous values and one
+    // never-priced position lose their quotes, while two other holdings are priced.
+    await writeFile(providerCalls, '');
+    await writeFile(unavailableSymbols, 'SYNTHA\nMAXQTY\n');
+    const batchButton = "document.getElementById('refresh-all-values')";
+    const batchStatus = "document.getElementById('valuation-status')";
+    await evaluate(`globalThis.batchRequests = [];
+        globalThis.fetch = (url, options) => {
+            batchRequests.push([String(url), options?.method || 'GET']);
+            return new Promise(resolve => { globalThis.releaseBatch = () => resolve(quoteOriginalFetch(url, options)); });
+        };
+        document.getElementById('portfolio-account').value = '7';
+        document.getElementById('portfolio-account').dispatchEvent(new Event('change'));
+        ${batchButton}.click(); ${batchButton}.click();
+        ${secondValueCell}.querySelector('button').click()`);
+    assert.deepEqual(await evaluate('batchRequests'), [['/api/v1/holdings/values', 'GET']]);
+    await evaluate('releaseBatch()');
+    await until(`${secondValueCell}.querySelector('.status').dataset.state === 'stale'`);
+    assert.equal(await evaluate(`${batchStatus}.dataset.state`), 'partial');
+    assert.match(await evaluate(`${batchStatus}.textContent`), /2 priced.*3 unavailable/i);
+    assert.deepEqual((await readFile(providerCalls, 'utf8')).trim().split('\n').sort(), ['MAXQTY', 'MICRO', 'SYNTHA', 'SYNTHNEW']);
+    await evaluate(`document.getElementById('portfolio-account').value = '';
+        document.getElementById('portfolio-account').dispatchEvent(new Event('change'))`);
+    assert.equal(await evaluate(`${firstValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 27.7777775277777777525');
+    assert.equal(await evaluate(`${secondValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 0.00001234567890123456789');
+    assert.equal(await evaluate(`${firstValueCell}.querySelector('.status').dataset.state`), 'stale');
+    const valueCellForSymbol = symbol =>
+        `document.querySelector('[data-quote-cell="${symbol}"]').parentElement.querySelector('[data-value-position]')`;
+    const unavailable = valueCellForSymbol('MAXQTY');
+    const priced = valueCellForSymbol('SYNTHNEW');
+    assert.equal(await evaluate(`${unavailable}.querySelector('.holding-value-amount').textContent`), '—');
+    assert.equal(await evaluate(`${unavailable}.querySelector('.status').dataset.state`), 'error');
+    assert.equal(await evaluate(`${priced}.querySelector('.holding-value-amount').textContent`), 'USD 12.34569124691346912456789');
+    assert.match(await evaluate(`${priced}.querySelector('.quote-meta').textContent`), /Finnhub.*As of/);
+    assert.match(await evaluate(`${priced}.querySelector('.quote-meta').title`), /2026-01-01T00:00:00/);
+    await evaluate(`globalThis.fetch = async () => new Response('synthetic database error', {status:500});
+        ${batchButton}.click()`);
+    await until(`${batchStatus}.dataset.state === 'error' && ${priced}.querySelector('.status').dataset.state === 'stale'`);
+    assert.equal(await evaluate(`${priced}.querySelector('.holding-value-amount').textContent`), 'USD 12.34569124691346912456789');
+    await writeFile(unavailableSymbols, '');
+    await evaluate(`globalThis.fetch = quoteOriginalFetch; ${batchButton}.click()`);
+    await until(`${batchStatus}.dataset.state === 'success' && document.querySelectorAll('[data-value-position].has-value').length === 5`);
+    assert.equal(await evaluate(`${firstValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 27.7777775277777777525');
+    assert.equal(await evaluate(`${secondValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 0.00001234567890123456789');
+    assert.equal(await evaluate(`${secondValueCell}.querySelector('.status').textContent`), '');
+    console.log('PASS: one batch GET across accounts, one provider lookup per ticker, duplicate-request guard, exact per-position values, mixed failures and recovery.');
     for (const [size, width, height] of [['desktop', 1440, 1100], ['tablet', 1024, 900], ['mobile', 390, 844]]) {
         await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: size === 'mobile' });
         for (const view of ['overview', 'holdings', 'accounts']) {
@@ -383,6 +441,8 @@ with sqlite3.connect(sys.argv[1]) as connection:
     await cdp('Page.reload', { ignoreCache: true });
     await until(`globalThis.beforeEmptyReload===undefined && document.getElementById('account-count')?.textContent==='0'`);
     assert.ok(await evaluate(`document.getElementById('open-holding').disabled && !document.getElementById('create-account').disabled`));
+    await until(`document.getElementById('position-count').textContent === '0'`);
+    assert.ok(await evaluate(`${batchButton}.disabled || ${batchButton}.getAttribute('aria-disabled') === 'true'`), 'An empty workspace has no values to refresh');
     await evaluate(`document.getElementById('account-name').value='Synthetic First'; document.getElementById('account-form').requestSubmit()`);
     await until(`document.getElementById('account-create-status').dataset.state==='success' && !document.getElementById('open-holding').disabled`);
     assert.equal(await evaluate(`document.getElementById('account-id').selectedOptions[0].textContent`), 'Synthetic First');
