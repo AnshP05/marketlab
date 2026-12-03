@@ -98,3 +98,32 @@ def get_holdings_value_all() -> list[HoldingValue]:
             )
         holdings_value.append(holding)
     return holdings_value
+
+def get_value_of_portfolio():
+    holdings_value_list = get_holdings_value_all()
+    if not holdings_value_list:
+        return {
+                "status" : "empty",
+                "value" : None,
+                "priced_count" : 0,
+                "holding_count" : 0,
+                "missing_symbols" : []
+            }
+    invalid_holdings = set()
+    sum = Decimal(0)
+    priced_count = 0
+    holding_count = 0
+    for holding in holdings_value_list:
+        if holding.value is not None:
+            priced_count += 1
+            sum += holding.value
+        else:
+            invalid_holdings.add(holding.symbol)
+        holding_count += 1
+    return {
+            "status" : "full" if priced_count == holding_count else "partial",
+            "value" : sum if priced_count == holding_count else None,
+            "priced_count" : priced_count,
+            "holding_count" : holding_count,
+            "missing_symbols" : sorted(invalid_holdings)
+        }

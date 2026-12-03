@@ -157,9 +157,9 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.match(await evaluate(`document.getElementById('open-holdings-list').textContent`), /Error 404/);
     await enter('2', 'INVALID', '0.0000001');
     assert.match(await evaluate(`document.getElementById('open-holdings-list').textContent`), /positive share quantity/);
-    await evaluate(`document.getElementById('portfolio-account').value='7'; document.getElementById('portfolio-account').dispatchEvent(new Event('change'))`);
+    await evaluate(`document.getElementById('portfolio-account').value='7'; document.getElementById('portfolio-account').dispatchEvent(new Event('change', { bubbles: true }))`);
     assert.equal(await evaluate(`document.querySelectorAll('#opening-positions-list tr').length`), 1);
-    await evaluate(`document.getElementById('portfolio-account').value=''; document.getElementById('portfolio-account').dispatchEvent(new Event('change'))`);
+    await evaluate(`document.getElementById('portfolio-account').value=''; document.getElementById('portfolio-account').dispatchEvent(new Event('change', { bubbles: true }))`);
     await evaluate(`globalThis.beforeReload=true`);
     await cdp('Page.reload', { ignoreCache: true });
     await until(`globalThis.beforeReload===undefined && document.getElementById('position-count')?.textContent==='3'`);
@@ -225,7 +225,7 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.equal(await evaluate(`document.getElementById('account-name').value`), 'sYnThEtIc LoNg-TeRm');
     await enter(createdAccountId, 'SYNTHNEW', '1.000001');
     await until(`document.getElementById('position-count').textContent==='4'`);
-    await evaluate(`document.getElementById('portfolio-account').value=''; document.getElementById('portfolio-account').dispatchEvent(new Event('change'))`);
+    await evaluate(`document.getElementById('portfolio-account').value=''; document.getElementById('portfolio-account').dispatchEvent(new Event('change', { bubbles: true }))`);
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#opening-positions-list tr'),row=>Array.from(row.cells).filter(cell=>!cell.matches('[data-quote-cell], [data-value-position]')).map(cell=>cell.textContent)).at(-1)`), ['SYSYNTHNEW', 'Synthetic Long-term', '1.000001']);
     console.log('PASS: blank-name precheck, exact POST payload, case-insensitive duplicate feedback, refreshed selectors and holding in new account.');
 
@@ -341,11 +341,11 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.equal(await evaluate(`valueRequests.length`), 1);
     assert.equal(await evaluate(`${firstValueCell}.querySelector('button').getAttribute('aria-disabled')`), 'true');
     await evaluate(`document.getElementById('portfolio-account').value='7';
-        document.getElementById('portfolio-account').dispatchEvent(new Event('change'));
+        document.getElementById('portfolio-account').dispatchEvent(new Event('change', { bubbles: true }));
         finishValue()`);
     assert.equal(await evaluate(firstValueCell), null, 'The first holding is hidden by the account filter');
     await evaluate(`document.getElementById('portfolio-account').value='';
-        document.getElementById('portfolio-account').dispatchEvent(new Event('change'))`);
+        document.getElementById('portfolio-account').dispatchEvent(new Event('change', { bubbles: true }))`);
     await until(`${firstValueCell}.classList.contains('has-value')`);
     assert.equal(await evaluate(`${firstValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 27.7777775277777777525');
     assert.match(await evaluate(`${firstValueCell}.querySelector('.quote-meta').textContent`), /Finnhub.*As of/);
@@ -360,7 +360,7 @@ with sqlite3.connect(sys.argv[1]) as connection:
         ${firstValueCell}.querySelector('button').click();
         document.querySelector('.holding-value-cell:not(.has-value) button').click()`);
     await until(`${firstValueCell}.querySelector('.status').dataset.state==='stale'
-        && document.querySelector('.holding-value-cell:not(.has-value) [data-state="error"]')`);
+        && Boolean(document.querySelector('.holding-value-cell:not(.has-value) [data-state="error"]'))`);
     assert.match(await evaluate(`${firstValueCell}.querySelector('.status').textContent`), /Showing previous value/);
     assert.equal(await evaluate(`${firstValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 27.7777775277777777525');
     assert.equal(await evaluate(`document.querySelector('.holding-value-cell:not(.has-value) .holding-value-amount').textContent`), '—');
@@ -380,7 +380,7 @@ with sqlite3.connect(sys.argv[1]) as connection:
             return new Promise(resolve => { globalThis.releaseBatch = () => resolve(quoteOriginalFetch(url, options)); });
         };
         document.getElementById('portfolio-account').value = '7';
-        document.getElementById('portfolio-account').dispatchEvent(new Event('change'));
+        document.getElementById('portfolio-account').dispatchEvent(new Event('change', { bubbles: true }));
         ${batchButton}.click(); ${batchButton}.click();
         ${secondValueCell}.querySelector('button').click()`);
     assert.deepEqual(await evaluate('batchRequests'), [['/api/v1/holdings/values', 'GET']]);
@@ -390,7 +390,7 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.match(await evaluate(`${batchStatus}.textContent`), /2 priced.*3 unavailable/i);
     assert.deepEqual((await readFile(providerCalls, 'utf8')).trim().split('\n').sort(), ['MAXQTY', 'MICRO', 'SYNTHA', 'SYNTHNEW']);
     await evaluate(`document.getElementById('portfolio-account').value = '';
-        document.getElementById('portfolio-account').dispatchEvent(new Event('change'))`);
+        document.getElementById('portfolio-account').dispatchEvent(new Event('change', { bubbles: true }))`);
     assert.equal(await evaluate(`${firstValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 27.7777775277777777525');
     assert.equal(await evaluate(`${secondValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 0.00001234567890123456789');
     assert.equal(await evaluate(`${firstValueCell}.querySelector('.status').dataset.state`), 'stale');
@@ -414,6 +414,55 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.equal(await evaluate(`${secondValueCell}.querySelector('.holding-value-amount').textContent`), 'USD 0.00001234567890123456789');
     assert.equal(await evaluate(`${secondValueCell}.querySelector('.status').textContent`), '');
     console.log('PASS: one batch GET across accounts, one provider lookup per ticker, duplicate-request guard, exact per-position values, mixed failures and recovery.');
+
+    const snapshotButton = "document.getElementById('refresh-portfolio-snapshot')";
+    const snapshotAmount = "document.getElementById('portfolio-snapshot-value').textContent";
+    const snapshotStatus = "document.getElementById('portfolio-snapshot-status')";
+    const waitForSnapshot = state => until(`!${snapshotButton}.disabled && ${snapshotStatus}.dataset.state === '${state}'`);
+    await writeFile(providerCalls, '');
+    await evaluate(`globalThis.snapshotRequests = [];
+        globalThis.fetch = async (url, options) => {
+            snapshotRequests.push(String(url));
+            const response = await quoteOriginalFetch(url, options);
+            if (url === '/api/v1/holdings/portfolio-snapshot') globalThis.snapshotPayload = await response.clone().json();
+            return response;
+        };
+        document.querySelector('[data-nav="overview"]').click();
+        ${snapshotButton}.click()`);
+    await waitForSnapshot('success');
+    const snapshotRequests = await evaluate('snapshotRequests');
+    assert.deepEqual(snapshotRequests.slice(0, 2), ['/api/v1/holdings/portfolio-snapshot', '/api/v1/holdings/values']);
+    const tickers = ['MAXQTY', 'MICRO', 'SYNTHA', 'SYNTHNEW'];
+    assert.deepEqual(snapshotRequests.slice(2).sort(), tickers.map(ticker => `/api/v1/live-quotes?symbol=${ticker}`));
+    assert.deepEqual((await readFile(providerCalls, 'utf8')).trim().split('\n').sort(), tickers.flatMap(ticker => [ticker, ticker, ticker]));
+    const snapshotValue = await evaluate('snapshotPayload.value');
+    assert.match(snapshotValue, /^\d+\.\d+$/);
+    assert.equal(await evaluate(snapshotAmount), `USD ${snapshotValue}`);
+    assert.match(await evaluate(`${snapshotStatus}.textContent`), /5 of 5 holdings priced/);
+
+    await writeFile(unavailableSymbols, 'SYNTHA\n');
+    await evaluate(`${snapshotButton}.click()`);
+    await waitForSnapshot('partial');
+    assert.equal(await evaluate('snapshotPayload.value'), null);
+    assert.deepEqual(await evaluate('snapshotPayload.missing_symbols'), ['SYNTHA']);
+    assert.equal(await evaluate(snapshotAmount), '—');
+    assert.match(await evaluate(`${snapshotStatus}.textContent`), /3 of 5 holdings priced.*Missing quotes: SYNTHA/);
+    assert.equal(await evaluate(`${firstValueCell}.querySelector('.status').dataset.state`), 'stale');
+    assert.match(await evaluate(`document.querySelector('[data-quote-cell="SYNTHA"] .quote-error').textContent`), /Showing previous quote/);
+
+    await writeFile(unavailableSymbols, '');
+    await evaluate(`globalThis.fetch = quoteOriginalFetch; ${snapshotButton}.click()`);
+    await waitForSnapshot('success');
+    assert.equal(await evaluate(`${firstValueCell}.querySelector('.status').textContent`), '');
+    assert.equal(await evaluate(`document.querySelector('[data-quote-cell="SYNTHA"] .quote-error') === null`), true);
+    await evaluate(`globalThis.fetch = async () => new Response('synthetic request error', {status:500}); ${snapshotButton}.click()`);
+    await waitForSnapshot('error');
+    assert.match(await evaluate(`${snapshotStatus}.textContent`), /Showing previous snapshot/);
+    assert.equal(await evaluate(snapshotAmount), `USD ${snapshotValue}`);
+    await evaluate(`globalThis.fetch = quoteOriginalFetch; ${snapshotButton}.click()`);
+    await waitForSnapshot('success');
+    console.log('PASS: Refresh snapshot updates the Overview, holding values and deduplicated quotes, with partial coverage and refresh recovery.');
+
     for (const [size, width, height] of [['desktop', 1440, 1100], ['tablet', 1024, 900], ['mobile', 390, 844]]) {
         await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: size === 'mobile' });
         for (const view of ['overview', 'holdings', 'accounts']) {
@@ -443,10 +492,15 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.ok(await evaluate(`document.getElementById('open-holding').disabled && !document.getElementById('create-account').disabled`));
     await until(`document.getElementById('position-count').textContent === '0'`);
     assert.ok(await evaluate(`${batchButton}.disabled || ${batchButton}.getAttribute('aria-disabled') === 'true'`), 'An empty workspace has no values to refresh');
+    await writeFile(providerCalls, '');
+    await evaluate(`document.querySelector('[data-nav="overview"]').click(); ${snapshotButton}.click()`);
+    await until(`${snapshotStatus}.textContent === 'No holdings recorded yet.'`);
+    assert.equal(await evaluate(snapshotAmount), '—');
+    assert.equal(await readFile(providerCalls, 'utf8'), '');
     await evaluate(`document.getElementById('account-name').value='Synthetic First'; document.getElementById('account-form').requestSubmit()`);
     await until(`document.getElementById('account-create-status').dataset.state==='success' && !document.getElementById('open-holding').disabled`);
     assert.equal(await evaluate(`document.getElementById('account-id').selectedOptions[0].textContent`), 'Synthetic First');
-    console.log('PASS: first-account creation from an empty workspace enables the holding form.');
+    console.log('PASS: empty snapshot makes no quote calls and creating a first account enables the holding form.');
     console.log('All data was synthetic. No application backend source or portfolio database was modified.');
 } finally {
     if (socket) socket.close();

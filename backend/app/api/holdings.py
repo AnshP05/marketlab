@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from fastapi import APIRouter, HTTPException
 from portfolio.errors import InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError
 from portfolio.service import get_holding, get_accounts, get_holding_value, get_holdings, get_opening_positions
@@ -118,3 +120,20 @@ def holdings_value():
             status_code=500,
             detail="Unable to load opening positions"
         )
+
+
+@router.get("/portfolio-snapshot")
+def portfolio_snapshot():
+    portfolio_value = service.get_value_of_portfolio()
+    status = portfolio_value["status"]
+    value = portfolio_value["value"]
+    priced_count = portfolio_value["priced_count"]
+    holding_count = portfolio_value["holding_count"]
+    missing_symbols = portfolio_value["missing_symbols"]
+    return {
+            "status" : status,
+            "value" : str(value) if value is not None else None,
+            "priced_count" : priced_count,
+            "holding_count" : holding_count,
+            "missing_symbols" : missing_symbols
+        }
