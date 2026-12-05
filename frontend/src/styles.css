@@ -338,6 +338,20 @@ body[data-view="overview"] h1 {
 }
 #refresh-portfolio-snapshot.is-loading .icon { display: none; }
 
+.account-allocation { margin-bottom: var(--gap); border-color: var(--cyan-edge); }
+.allocation-empty { padding: 0 var(--pad) 16px; }
+.allocation-list { list-style: none; margin: 0; padding: 0 var(--pad); }
+.allocation-row { border-top: 1px solid var(--line); padding: 12px 0; }
+.allocation-row-heading, .allocation-amount, .allocation-share { display: flex; align-items: baseline; gap: 6px 12px; }
+.allocation-row-heading, .allocation-amount { justify-content: space-between; flex-wrap: wrap; }
+.allocation-row-heading h3 { font-size: 14px; overflow-wrap: anywhere; }
+.allocation-amount { color: var(--cyan); font: 650 14px var(--mono); overflow-wrap: anywhere; }
+.allocation-coverage { margin-top: 3px; overflow-wrap: anywhere; }
+.allocation-partial { color: var(--amber); }
+.allocation-share { align-items: center; margin-top: 8px; color: var(--muted); font: 12px var(--mono); }
+.allocation-track { flex: 1; height: 5px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.allocation-track div { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--violet), var(--cyan)); }
+
 .workspace-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(272px, 304px);

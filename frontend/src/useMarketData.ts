@@ -46,6 +46,19 @@ function snapshotMessage(snapshot: PortfolioSnapshot): Message {
         || !Array.isArray(missing) || missing.some(symbol => typeof symbol !== 'string' || !symbol)) {
         throw new Error('Snapshot response unavailable.');
     }
+    if (snapshot.accounts !== undefined) {
+        const accounts = snapshot.accounts;
+        if (!Array.isArray(accounts) || accounts.some(account =>
+            !Number.isSafeInteger(account?.account_id) || account.currency !== 'USD'
+            || !Number.isFinite(account.value) || account.value < 0
+            || !Number.isSafeInteger(account.priced) || !Number.isSafeInteger(account.total_holdings)
+            || account.priced < 0 || account.priced > account.total_holdings
+            || !Array.isArray(account.unpriced_position_ids)
+            || account.unpriced_position_ids.length !== account.total_holdings - account.priced
+            || account.unpriced_position_ids.some(id => !Number.isSafeInteger(id)))) {
+            throw new Error('Snapshot response unavailable.');
+        }
+    }
     const coverage = `${priced} of ${holdings} holdings priced`;
     if (status === 'empty' && holdings === 0 && value === null) return { text: 'No holdings recorded yet.' };
     if (status === 'partial' && priced < holdings && value === null && missing.length) {
@@ -68,7 +81,7 @@ export function useMarketData(holdings: Holding[]) {
     const [quoteMessage, setQuoteMessage] = useState<Message>({ text: '' });
     const [valueMessage, setValueMessage] = useState<Message>({ text: '' });
     const [overviewMessage, setOverviewMessage] = useState<Message>({ text: 'Refresh to load a value.' });
-    const [overviewValue, setOverviewValue] = useState<string | null>(null);
+    const [overviewSnapshot, setOverviewSnapshot] = useState<PortfolioSnapshot | null>(null);
     const [coverage, setCoverage] = useState<{ priced: number; total: number } | null>(null);
     const [priceBatchLabel, setPriceBatchLabel] = useState('Refresh all prices');
     const symbols = [...new Set(holdings.map(holding => holding.symbol))];
@@ -229,17 +242,17 @@ export function useMarketData(holdings: Holding[]) {
     }
 
     async function loadSnapshot() {
-        setOverviewMessage({ text: overviewValue === null ? 'Refreshing snapshot…' : 'Refreshing. Showing previous snapshot.' });
+        setOverviewMessage({ text: overviewSnapshot ? 'Refreshing. Showing previous snapshot.' : 'Refreshing snapshot…' });
         try {
             const snapshot = await withTimeout(batchTimeout, api.snapshot);
             const message = snapshotMessage(snapshot);
-            setOverviewValue(snapshot.value);
+            setOverviewSnapshot(snapshot);
             setOverviewMessage(message);
             return snapshot.status !== 'empty';
         } catch (error) {
             const rateLimited = statusOf(error) === 429;
             const message = rateLimited ? 'Quote limit reached. Try again later.' : 'Could not refresh the portfolio snapshot.';
-            const previous = overviewValue === null ? '' : ' Showing previous snapshot.';
+            const previous = overviewSnapshot ? ' Showing previous snapshot.' : '';
             setOverviewMessage({ text: message + previous, tone: 'error' });
             return !rateLimited;
         }
@@ -247,7 +260,7 @@ export function useMarketData(holdings: Holding[]) {
 
     return {
         quotes, values, batch, valuationBlocked: Boolean(batch) || hasPending(quotes.values()) || hasPending(values.values()),
-        quoteMessage, valueMessage, overviewMessage, overviewValue, coverage, priceBatchLabel,
+        quoteMessage, valueMessage, overviewMessage, overviewSnapshot, coverage, priceBatchLabel,
         refreshQuote, refreshAllPrices, refreshHoldingValue, refreshAllValues, refreshSnapshot,
     };
 }

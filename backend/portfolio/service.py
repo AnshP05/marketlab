@@ -4,7 +4,7 @@ from repository.accounts import list_accounts, open_account as insert_account
 from portfolio.quantity import convert_shares_to_millionths, convert_millionths_to_shares
 from repository.holdings import insert_opening_position_in_database, list_opening_positions, get_holding
 from portfolio.errors import InvalidAccountNameError, InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError
-from portfolio.models import Holding, Quote, HoldingValue
+from portfolio.models import BatchHoldingValue, Holding, Quote, HoldingValue, AccountValue
 from integrations.finnhub import fetch_quote
 
 
@@ -62,7 +62,7 @@ def get_holding_value(position_id : int) -> HoldingValue:
         position_id = holding.position_id
     )
 
-def get_holdings_value_all() -> list[HoldingValue]:
+def get_holdings_value_all() -> list[BatchHoldingValue]:
     positions = list_opening_positions()
     symbols = set()
     for pos in positions:
@@ -79,22 +79,24 @@ def get_holdings_value_all() -> list[HoldingValue]:
     for position_id, account_id, account_name, symbol, quantity_micros in positions:
         cur_quote = quote_map[symbol]
         if cur_quote is None:
-            holding = HoldingValue(
+            holding = BatchHoldingValue(
                 symbol = symbol,
                 value = None,
                 currency = "USD",
                 as_of = None,
                 source = None,
-                position_id = position_id
+                position_id = position_id,
+                account_id = account_id
             )
         else:
-            holding = HoldingValue(
+            holding = BatchHoldingValue(
                 symbol=symbol,
                 value = cur_quote.price * Decimal(convert_millionths_to_shares(quantity_micros)),
                 currency = cur_quote.currency,
                 as_of = cur_quote.as_of,
                 source = cur_quote.source,
-                position_id = position_id
+                position_id = position_id,
+                account_id = account_id
             )
         holdings_value.append(holding)
     return holdings_value
@@ -107,7 +109,8 @@ def get_value_of_portfolio():
                 "value" : None,
                 "priced_count" : 0,
                 "holding_count" : 0,
-                "missing_symbols" : []
+                "missing_symbols" : [],
+                "accounts" : []
             }
     invalid_holdings = set()
     sum = Decimal(0)
@@ -120,10 +123,52 @@ def get_value_of_portfolio():
         else:
             invalid_holdings.add(holding.symbol)
         holding_count += 1
+    account_values = summarize_accounts(holdings_value_list)
     return {
             "status" : "full" if priced_count == holding_count else "partial",
             "value" : sum if priced_count == holding_count else None,
             "priced_count" : priced_count,
             "holding_count" : holding_count,
-            "missing_symbols" : sorted(invalid_holdings)
+            "missing_symbols" : sorted(invalid_holdings),
+            "accounts" : account_values
         }
+
+def get_value_by_account() -> list[AccountValue]:
+    pass
+
+# Return a list of Account values. Use a hashmap(account_id to object) iterate through the BatchHoldingValue list
+# and keep adding and updating values. Account Value should hold account id, value of account, holdings priced, 
+# total holdings, list of missing holdings? We can hold off on that last one, i guess we could also have an as_of
+# iterate through the holdings, then at each step check if the correspoding account_id is present in the map.
+# if it is, then append and update the object with relavant details. If not, create the object with, and add
+# to the hash map
+def summarize_accounts(holdings_list : list[BatchHoldingValue]) -> list[AccountValue]:
+    if not holdings_list:
+        return []
+    accounts: dict[int, AccountValue] = {}
+    for holding in holdings_list:
+        if holding.account_id in accounts:
+            cur_account = accounts[holding.account_id]
+            if holding.value is not None:
+                cur_account.value += holding.value
+                cur_account.priced += 1
+                cur_account.total_holdings += 1
+            else:
+                cur_account.total_holdings += 1
+                cur_account.unpriced_position_ids.append(holding.position_id)
+        else: 
+            unpriced_position_ids = []
+            if holding.value is None:
+                unpriced_position_ids.append(holding.position_id)
+            cur_account = AccountValue(
+                account_id=holding.account_id,
+                value=holding.value if holding.value is not None else Decimal(0),
+                source=holding.source,
+                as_of= holding.as_of,
+                currency=holding.currency,
+                priced= 1 if holding.value is not None else 0,
+                total_holdings=1,
+                unpriced_position_ids=unpriced_position_ids
+                )
+            accounts[holding.account_id] = cur_account
+    return list(accounts.values())

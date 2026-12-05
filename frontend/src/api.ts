@@ -12,12 +12,21 @@ export type HoldingValue = QuoteMetadata & { value: string };
 export type BatchValue =
     | (HoldingValue & { position_id: number; status: 'priced' })
     | { position_id: number; symbol: string; status: 'unavailable'; value: null };
+export type AccountValuation = {
+    account_id: number;
+    value: number;
+    currency: 'USD';
+    priced: number;
+    total_holdings: number;
+    unpriced_position_ids: number[];
+};
 export type PortfolioSnapshot = {
     status: 'full' | 'partial' | 'empty';
     value: string | null;
     priced_count: number;
     holding_count: number;
     missing_symbols: string[];
+    accounts?: AccountValuation[];
 };
 export type OpeningInput = { account_id: number; ticker: string; quantity: string };
 

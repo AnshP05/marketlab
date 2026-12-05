@@ -22,9 +22,12 @@ Edit the files under `src/`. A Vite build writes to `dist/`, then `publish.mjs` 
 - `usePortfolio.ts` owns account and holding reads, form submissions, and account selection. `useMarketData.ts` owns quote, valuation, and snapshot requests and their in-session state.
 - `api.ts` defines the types and the existing relative API paths under `/api/v1`. Share quantities and returned dollar values stay as strings. No external state store or router is required.
 
-**Refresh snapshot** updates the Overview total, holding values, and latest
-prices. It uses the existing snapshot, batch valuation, and per-symbol quote
-endpoints. The standalone holding refresh controls remain available.
+**Refresh snapshot** updates the Overview total, account allocation, holding
+values, and latest prices. Allocation uses the account rows from the same
+snapshot. When quotes are missing, affected accounts show a labeled priced
+subtotal and the missing tickers. Allocation percentages require a complete
+snapshot with a positive total. Account amounts are displayed to cents from
+the snapshot's numeric account values.
 
 ## Checks
 

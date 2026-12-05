@@ -130,10 +130,12 @@ def portfolio_snapshot():
     priced_count = portfolio_value["priced_count"]
     holding_count = portfolio_value["holding_count"]
     missing_symbols = portfolio_value["missing_symbols"]
+    account_values = portfolio_value["accounts"]
     return {
             "status" : status,
             "value" : str(value) if value is not None else None,
             "priced_count" : priced_count,
             "holding_count" : holding_count,
-            "missing_symbols" : missing_symbols
+            "missing_symbols" : missing_symbols,
+            "accounts" : account_values
         }

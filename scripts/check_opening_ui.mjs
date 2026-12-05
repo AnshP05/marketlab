@@ -439,6 +439,12 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.match(snapshotValue, /^\d+\.\d+$/);
     assert.equal(await evaluate(snapshotAmount), `USD ${snapshotValue}`);
     assert.match(await evaluate(`${snapshotStatus}.textContent`), /5 of 5 holdings priced/);
+    const allocation = "document.querySelector('.account-allocation')";
+    const brokerageAllocation = `${allocation}.querySelector('[data-allocation-account="2"]')`;
+    const retirementAllocation = `${allocation}.querySelector('[data-allocation-account="7"]')`;
+    assert.match(await evaluate(`${brokerageAllocation}.textContent`), /Synthetic Brokerage.*2 of 2 holdings priced/);
+    assert.equal(await evaluate(`${allocation}.querySelectorAll('.allocation-share').length`), 3);
+    assert.match(await evaluate(`${allocation}.textContent`), /Synthetic ReserveNo holdings recorded/);
 
     await writeFile(unavailableSymbols, 'SYNTHA\n');
     await evaluate(`${snapshotButton}.click()`);
@@ -447,6 +453,9 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.deepEqual(await evaluate('snapshotPayload.missing_symbols'), ['SYNTHA']);
     assert.equal(await evaluate(snapshotAmount), '—');
     assert.match(await evaluate(`${snapshotStatus}.textContent`), /3 of 5 holdings priced.*Missing quotes: SYNTHA/);
+    assert.match(await evaluate(`${brokerageAllocation}.textContent`), /Priced subtotal.*1 of 2 holdings priced.*Missing quotes: SYNTHA/);
+    assert.match(await evaluate(`${retirementAllocation}.textContent`), /Priced subtotal.*1 of 2 holdings priced.*Missing quotes: SYNTHA/);
+    assert.equal(await evaluate(`${allocation}.querySelectorAll('.allocation-share').length`), 0);
     assert.equal(await evaluate(`${firstValueCell}.querySelector('.status').dataset.state`), 'stale');
     assert.match(await evaluate(`document.querySelector('[data-quote-cell="SYNTHA"] .quote-error').textContent`), /Showing previous quote/);
 
@@ -459,6 +468,7 @@ with sqlite3.connect(sys.argv[1]) as connection:
     await waitForSnapshot('error');
     assert.match(await evaluate(`${snapshotStatus}.textContent`), /Showing previous snapshot/);
     assert.equal(await evaluate(snapshotAmount), `USD ${snapshotValue}`);
+    assert.equal(await evaluate(`${allocation}.querySelectorAll('.allocation-share').length`), 3);
     await evaluate(`globalThis.fetch = quoteOriginalFetch; ${snapshotButton}.click()`);
     await waitForSnapshot('success');
     console.log('PASS: Refresh snapshot updates the Overview, holding values and deduplicated quotes, with partial coverage and refresh recovery.');
@@ -496,6 +506,7 @@ with sqlite3.connect(sys.argv[1]) as connection:
     await evaluate(`document.querySelector('[data-nav="overview"]').click(); ${snapshotButton}.click()`);
     await until(`${snapshotStatus}.textContent === 'No holdings recorded yet.'`);
     assert.equal(await evaluate(snapshotAmount), '—');
+    assert.match(await evaluate(`${allocation}.textContent`), /No accounts with holdings to value/);
     assert.equal(await readFile(providerCalls, 'utf8'), '');
     await evaluate(`document.getElementById('account-name').value='Synthetic First'; document.getElementById('account-form').requestSubmit()`);
     await until(`document.getElementById('account-create-status').dataset.state==='success' && !document.getElementById('open-holding').disabled`);
