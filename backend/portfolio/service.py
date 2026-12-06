@@ -3,7 +3,7 @@ from decimal import Decimal
 from repository.accounts import list_accounts, open_account as insert_account
 from portfolio.quantity import convert_shares_to_millionths, convert_millionths_to_shares
 from repository.holdings import insert_opening_position_in_database, list_opening_positions, get_holding
-from portfolio.errors import InvalidAccountNameError, InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError
+from portfolio.errors import InvalidAccountNameError, InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError, FinnHubRateLimitError
 from portfolio.models import BatchHoldingValue, Holding, Quote, HoldingValue, AccountValue
 from integrations.finnhub import fetch_quote
 
@@ -73,7 +73,9 @@ def get_holdings_value_all() -> list[BatchHoldingValue]:
         try:
             quote = fetch_quote(str(symbol))
             quote_map[symbol] = quote
-        except FinnHubAPIError as e:
+        except FinnHubRateLimitError:
+            raise
+        except FinnHubAPIError:
             quote_map[symbol] = None
 
     for position_id, account_id, account_name, symbol, quantity_micros in positions:

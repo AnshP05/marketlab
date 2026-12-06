@@ -28,6 +28,13 @@ snapshot. When quotes are missing, affected accounts show a labeled priced
 subtotal and the missing tickers. Allocation percentages require a complete
 snapshot with a positive total. Account amounts are displayed to cents from
 the snapshot's numeric account values.
+When Finnhub rate limits a quote request, refresh stops and previously loaded
+values remain visible.
+
+The opening-holding form searches for US tickers after a short pause in typing.
+Choose a result by click or with the arrow keys and Enter. The form also accepts
+a manually entered ticker. Search uses `/api/v1/matching-symbols` and shows
+separate messages for no matches and a failed lookup.
 
 ## Checks
 

@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException
-from portfolio.errors import InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError
+from portfolio.errors import InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError, FinnHubRateLimitError
 from portfolio.service import get_holding, get_accounts, get_holding_value, get_holdings, get_opening_positions
 from app.api_requests import OpenHoldingRequest
 import sqlite3
@@ -86,6 +86,8 @@ def holding_value(position_id: int):
             status_code=404,
             detail="No saved holding has that ID."
         )
+    except FinnHubRateLimitError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
     except FinnHubAPIError as e:
         raise HTTPException(
             status_code=502,
@@ -115,6 +117,8 @@ def holdings_value():
                 "source" : holding_value.source if priced else None
             })
         return {"holdings" : rows}
+    except FinnHubRateLimitError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
     except sqlite3.Error as e:
         raise HTTPException(
             status_code=500,
@@ -124,7 +128,10 @@ def holdings_value():
 
 @router.get("/portfolio-snapshot")
 def portfolio_snapshot():
-    portfolio_value = service.get_value_of_portfolio()
+    try:
+        portfolio_value = service.get_value_of_portfolio()
+    except FinnHubRateLimitError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
     status = portfolio_value["status"]
     value = portfolio_value["value"]
     priced_count = portfolio_value["priced_count"]
@@ -137,5 +144,5 @@ def portfolio_snapshot():
             "priced_count" : priced_count,
             "holding_count" : holding_count,
             "missing_symbols" : missing_symbols,
-            "accounts" : account_values
+            "accounts" : account_values,
         }

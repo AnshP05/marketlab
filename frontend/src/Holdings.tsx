@@ -1,5 +1,6 @@
 import type { Holding } from "./api";
 import { AccountOptions, Initials, Status, type MarketData, type PanelProps } from "./components";
+import { TickerField } from './TickerField';
 
 export function Holdings({ portfolio, market, visible }: PanelProps) {
     const shown = portfolio.holdings.filter(holding => !portfolio.filter || String(holding.account_id) === portfolio.filter);
@@ -72,10 +73,7 @@ export function Holdings({ portfolio, market, visible }: PanelProps) {
                     <AccountOptions accounts={portfolio.accounts}/>
                   </select>
                 </div>
-                <div className="field">
-                  <label htmlFor="ticker">Ticker symbol</label>
-                  <input id="ticker" name="ticker" type="text" placeholder="e.g. AAPL" autoComplete="off" autoCapitalize="characters" spellCheck={false} required />
-                </div>
+                <TickerField/>
                 <div className="field">
                   <label htmlFor="quantity">Number of shares</label>
                   <input id="quantity" name="quantity" type="text" inputMode="decimal" placeholder="e.g. 2.25" autoComplete="off" required aria-describedby="quantity-hint" />

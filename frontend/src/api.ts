@@ -29,6 +29,7 @@ export type PortfolioSnapshot = {
     accounts?: AccountValuation[];
 };
 export type OpeningInput = { account_id: number; ticker: string; quantity: string };
+export type SymbolMatch = { symbol: string; name: string };
 
 export class ApiError extends Error {
     constructor(public readonly status: number, detail?: unknown) {
@@ -60,6 +61,15 @@ export const api = {
     createAccount: (name: string) => post<{ account_id: number }>('/accounts', { name }),
     openingPositions: async () => (await request<{ 'opening-positions': Holding[] }>('/holdings/opening-positions'))['opening-positions'],
     saveHolding: (input: OpeningInput) => post<{ position_id: number }>('/holdings/opening', input),
+    matchingSymbols: async (query: string, signal: AbortSignal) => {
+        const data = await request<{ matches: SymbolMatch[] }>(`/matching-symbols?${new URLSearchParams({ q: query })}`, { signal });
+        if (!Array.isArray(data?.matches) || data.matches.some(match =>
+            typeof match?.symbol !== 'string' || !match.symbol.trim()
+            || typeof match.name !== 'string' || !match.name.trim())) {
+            throw new Error('Invalid ticker search response');
+        }
+        return data.matches;
+    },
     quote: (symbol: string, signal: AbortSignal) =>
         getMarketData<Quote>(`/live-quotes?${new URLSearchParams({ symbol })}`, signal),
     holdingValue: (id: number, signal: AbortSignal) =>

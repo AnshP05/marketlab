@@ -16,7 +16,9 @@ await mkdir(fixture);
 const database = join(fixture, 'synthetic.db');
 const providerCalls = join(fixture, 'provider-calls.txt');
 const unavailableSymbols = join(fixture, 'unavailable-symbols.txt');
+const quoteFailure = join(fixture, 'quote-failure.txt');
 await writeFile(unavailableSymbols, '');
+await writeFile(quoteFailure, '');
 const children = new Set();
 let socket;
 let server;
@@ -53,23 +55,41 @@ from database import connection
 connection.database_path = Path(sys.argv[1])
 from app.main import app
 # Test-only provider fixture. Never load a real key or contact Finnhub.
-import os, io
+import os, io, json
 from integrations import finnhub
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 os.environ['FINNHUB_API_KEY'] = 'synthetic-test-key'
-def synthetic_quote(request, timeout):
-    symbol = parse_qs(urlsplit(request.full_url).query)['symbol'][0]
+def synthetic_finnhub(request, timeout):
+    url = urlsplit(request.full_url)
+    query = parse_qs(url.query)
+    if url.path.endswith('/search'):
+        assert query['exchange'] == ['US']
+        term = query['q'][0]
+        if term == 'broken':
+            return io.BytesIO(b'invalid json')
+        matches = [
+            {'symbol': 'SYNTHB', 'description': 'Synthetic Beta'},
+            {'symbol': 'SYNTHA', 'description': 'Synthetic Alpha'},
+        ] if term == 'synthetic company' else []
+        return io.BytesIO(json.dumps({'result': matches}).encode())
+    symbol = query['symbol'][0]
     with Path(sys.argv[2]).open('a') as calls:
         print(symbol, file=calls)
+    failure = Path(sys.argv[4]).read_text()
+    if failure == 'rate limit':
+        raise HTTPError(request.full_url, 429, 'synthetic rate limit', {}, None)
+    if failure == 'invalid JSON':
+        return io.BytesIO(b'invalid json')
     if symbol in Path(sys.argv[3]).read_text().splitlines():
         return io.BytesIO(b'{"c":0,"t":0}')
     return io.BytesIO(b'{"c":12.34567890123456789,"t":1767225600}')
-finnhub.urlopen = synthetic_quote
+finnhub.urlopen = synthetic_finnhub
 import uvicorn
 uvicorn.run(app, host='127.0.0.1', port=0, log_level='info')
 `;
 async function startBackend() {
-    return start(python, ['-B', '-c', bootstrap, database, providerCalls, unavailableSymbols], /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, join(root, 'backend'));
+    return start(python, ['-B', '-c', bootstrap, database, providerCalls, unavailableSymbols, quoteFailure], /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, join(root, 'backend'));
 }
 let nextId = 0;
 const pending = new Map();
@@ -141,8 +161,37 @@ with sqlite3.connect(sys.argv[1]) as connection:
     await until(`!document.getElementById('load-accounts').disabled`);
     assert.equal(await evaluate(`document.getElementById('account-id').value`), '7');
     assert.equal(await evaluate(`document.getElementById('account-id').options.length`), 3);
-    await enter('2', 'SYNTHA', '2.25');
+    const tickerField = "document.getElementById('ticker')";
+    const searchStatus = "document.getElementById('ticker-search-status')";
+    async function typeTicker(text) {
+        await evaluate(`(() => {
+            const field = ${tickerField};
+            field.focus();
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(text)});
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+    }
+    await typeTicker('no match');
+    await until(`${searchStatus}.textContent === 'No matching tickers found.'`);
+    await typeTicker('broken');
+    await until(`${searchStatus}.dataset.state === 'error'`);
+    assert.match(await evaluate(`${searchStatus}.textContent`), /Ticker search is unavailable/);
+    await typeTicker('  synthetic company  ');
+    await until(`${tickerField}.getAttribute('aria-expanded') === 'true'`);
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#ticker-matches [role="option"]'), row => row.textContent)`), ['SYNTHBSynthetic Beta', 'SYNTHASynthetic Alpha']);
+    await evaluate(`document.getElementById('ticker-match-0').click()`);
+    assert.equal(await evaluate(`${tickerField}.value`), 'SYNTHB');
+    await typeTicker('synthetic company');
+    await until(`${tickerField}.getAttribute('aria-expanded') === 'true'`);
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 });
+    await until(`${tickerField}.getAttribute('aria-activedescendant') === 'ticker-match-1'`);
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await until(`${tickerField}.getAttribute('aria-expanded') === 'false'`);
+    assert.equal(await evaluate(`${tickerField}.value`), 'SYNTHA');
+    assert.equal(await evaluate(`document.getElementById('position-count').textContent`), '0');
+    await evaluate(`document.getElementById('account-id').value='2'; document.getElementById('quantity').value='2.25'; document.getElementById('opening-form').requestSubmit()`);
     await until(`document.getElementById('position-count').textContent==='1'`);
+    console.log('PASS: ticker search through the real route with synthetic Finnhub, no results, provider failure, click and keyboard selection, and saving the selected symbol.');
     await enter('7', 'MICRO', '0.000001');
     await until(`document.getElementById('position-count').textContent==='2'`);
     await enter('2', 'MAXQTY', '9223372036854.775807');
@@ -311,13 +360,23 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert.match(await evaluate(`document.getElementById('quote-status').textContent`),/4 updated, 0 unavailable/);
     assert.equal(await evaluate(`document.querySelectorAll('.quote-price').length`),savedRows);
     assert.equal(await evaluate(`document.getElementById('overview-positions').textContent`), '5');
-    await evaluate(`globalThis.fetch=async()=>new Response('synthetic non-JSON error',{status:500});document.querySelector('[data-quote-symbol="SYNTHA"]').click()`);
+    await writeFile(quoteFailure, 'invalid JSON');
+    await evaluate(`document.querySelector('[data-quote-symbol="SYNTHA"]').click()`);
     await until(`document.getElementById('quote-status').dataset.state==='error'`);
     assert.match(await evaluate(`document.querySelector('[data-quote-cell="SYNTHA"] .quote-error').textContent`),/Showing previous quote/);
     assert.equal(await evaluate(`document.querySelector('[data-quote-cell="SYNTHA"] .quote-price').textContent`),'USD 12.34567890123456789');
-    await evaluate(`globalThis.rateRequests=0;globalThis.fetch=async()=>{rateRequests++;return new Response('rate limit',{status:429})};document.getElementById('refresh-all-prices').click()`);
+    await writeFile(quoteFailure, 'rate limit');
+    await writeFile(providerCalls, '');
+    await evaluate(`document.getElementById('refresh-all-prices').click()`);
     await until(`!document.getElementById('refresh-all-prices').disabled`);
-    assert.equal(await evaluate(`rateRequests`),1,'Stop batch after rate limit, no retries');
+    assert.equal((await readFile(providerCalls, 'utf8')).trim().split('\n').length, 1, 'Stop after a provider rate limit');
+    assert.match(await evaluate(`document.getElementById('quote-status').textContent`), /3 not requested/);
+    for (const path of ['values', 'portfolio-snapshot']) {
+        await writeFile(providerCalls, '');
+        assert.equal(await evaluate(`fetch('/api/v1/holdings/${path}').then(response => response.status)`), 429);
+        assert.equal((await readFile(providerCalls, 'utf8')).trim().split('\n').length, 1, 'Stop valuation after a provider rate limit');
+    }
+    await writeFile(quoteFailure, '');
     await evaluate(`globalThis.fetch=quoteOriginalFetch;document.getElementById('refresh-all-prices').click()`);
     await until(`!document.getElementById('refresh-all-prices').disabled`);
     assert.equal(await evaluate(`document.querySelectorAll('.quantity').length`),savedRows);

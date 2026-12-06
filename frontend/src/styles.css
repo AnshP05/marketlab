@@ -548,6 +548,27 @@ input:not([readonly]):hover, select:not(:disabled):hover { border-color: #63799c
 input:focus, select:focus { border-color: var(--cyan); outline-offset: 1px; }
 input[aria-invalid="true"] { border-color: var(--red); }
 input[readonly], select:disabled { opacity: .63; }
+.ticker-field { position: relative; }
+.ticker-matches {
+    position: absolute;
+    z-index: 2;
+    top: calc(100% + 4px);
+    inset-inline: 0;
+    max-height: 220px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    border: 1px solid var(--cyan-edge);
+    border-radius: var(--control-radius);
+    background: var(--panel);
+    box-shadow: 0 8px 18px #0008;
+}
+.ticker-matches [role="option"] { display: grid; gap: 3px; padding: 8px; border-radius: 5px; cursor: pointer; overflow-wrap: anywhere; }
+.ticker-matches [role="option"]:hover, .ticker-matches [aria-selected="true"] { background: var(--cyan-tint); }
+.ticker-matches strong { color: var(--cyan); font: 650 13px var(--mono); }
+.ticker-matches span { color: var(--secondary); font-size: 12px; }
 select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px; }
 .form-panel .panel-heading {
     border-bottom: 1px solid var(--line);

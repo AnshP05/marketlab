@@ -6,5 +6,9 @@ class InvalidAccountNameError(ValueError):
 
 class FinnHubAPIError(ValueError):
     pass
+
+class FinnHubRateLimitError(FinnHubAPIError):
+    pass
+
 class InvalidPositionIdError(ValueError):
     pass
