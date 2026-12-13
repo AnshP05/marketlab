@@ -29,6 +29,8 @@ export type PortfolioSnapshot = {
     accounts?: AccountValuation[];
 };
 export type OpeningInput = { account_id: number; ticker: string; quantity: string };
+export type BuyInput = OpeningInput & { price: string };
+export type Buy = Holding & { trade_id: number; price: string };
 export type SymbolMatch = { symbol: string; name: string };
 
 export class ApiError extends Error {
@@ -60,8 +62,10 @@ export const api = {
     accounts: async () => (await request<{ accounts: Account[] }>('/accounts')).accounts,
     createAccount: (name: string) => writeJson<{ account_id: number }>('POST', '/accounts', { name }),
     renameAccount: (id: number, name: string) => writeJson<Account>('PATCH', `/accounts/${id}`, { name }),
-    openingPositions: async () => (await request<{ 'opening-positions': Holding[] }>('/holdings/opening-positions'))['opening-positions'],
+    holdings: async () => (await request<{ holdings: Holding[] }>('/holdings')).holdings,
     saveHolding: (input: OpeningInput) => writeJson<{ position_id: number }>('POST', '/holdings/opening', input),
+    buys: async () => (await request<{ buys: Buy[] }>('/holdings/buys')).buys,
+    saveBuy: (input: BuyInput) => writeJson<{ position_id: number; trade_id: number }>('POST', '/holdings/buys', input),
     matchingSymbols: async (query: string, signal: AbortSignal) => {
         const data = await request<{ matches: SymbolMatch[] }>(`/matching-symbols?${new URLSearchParams({ q: query })}`, { signal });
         if (!Array.isArray(data?.matches) || data.matches.some(match =>

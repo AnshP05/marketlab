@@ -3,7 +3,7 @@ import { api, type SymbolMatch } from './api';
 import { Status } from './components';
 import type { Message } from './usePortfolio';
 
-export function TickerField() {
+export function TickerField({ id = 'ticker' }: { id?: string }) {
     const input = useRef<HTMLInputElement>(null);
     const [query, setQuery] = useState('');
     const [matches, setMatches] = useState<SymbolMatch[]>([]);
@@ -36,8 +36,8 @@ export function TickerField() {
     }, [query]);
 
     useEffect(() => {
-        if (active >= 0) document.getElementById(`ticker-match-${active}`)?.scrollIntoView({ block: 'nearest' });
-    }, [active]);
+        if (active >= 0) document.getElementById(`${id}-match-${active}`)?.scrollIntoView({ block: 'nearest' });
+    }, [active, id]);
 
     function updateQuery(next: string) {
         if (next === query) return;
@@ -70,22 +70,22 @@ export function TickerField() {
 
     return (
         <div className="field ticker-field">
-            <label htmlFor="ticker">Ticker symbol</label>
-            <input id="ticker" name="ticker" ref={input} type="text" placeholder="Ticker or company name"
+            <label htmlFor={id}>Ticker symbol</label>
+            <input id={id} name="ticker" ref={input} type="text" placeholder="Ticker or company name"
                 autoComplete="off" spellCheck={false} required role="combobox" aria-autocomplete="list"
-                aria-expanded={matches.length > 0} aria-controls="ticker-matches"
-                aria-activedescendant={active >= 0 ? `ticker-match-${active}` : undefined}
+                aria-expanded={matches.length > 0} aria-controls={`${id}-matches`}
+                aria-activedescendant={active >= 0 ? `${id}-match-${active}` : undefined}
                 onChange={event => updateQuery(event.currentTarget.value.trim())}
                 onBlur={() => updateQuery('')} onKeyDown={handleKey}/>
-            <ul id="ticker-matches" className="ticker-matches" role="listbox" aria-label="Matching tickers" hidden={!matches.length}>
+            <ul id={`${id}-matches`} className="ticker-matches" role="listbox" aria-label="Matching tickers" hidden={!matches.length}>
                 {matches.map((match, index) => (
-                    <li key={match.symbol} id={`ticker-match-${index}`} role="option" aria-selected={index === active}
+                    <li key={match.symbol} id={`${id}-match-${index}`} role="option" aria-selected={index === active}
                         onPointerDown={event => event.preventDefault()} onClick={() => selectMatch(match)}>
                         <strong>{match.symbol}</strong><span>{match.name}</span>
                     </li>
                 ))}
             </ul>
-            <Status id="ticker-search-status" message={message}/>
+            <Status id={`${id}-search-status`} message={message}/>
         </div>
     );
 }

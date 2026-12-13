@@ -78,6 +78,7 @@ export function useMarketData(holdings: Holding[]) {
     const currentQuotes = useRef(quotes);
     const currentValues = useRef(values);
     const currentBatch = useRef(batch);
+    const valuationVersion = useRef(0);
     const [quoteMessage, setQuoteMessage] = useState<Message>({ text: '' });
     const [valueMessage, setValueMessage] = useState<Message>({ text: '' });
     const [overviewMessage, setOverviewMessage] = useState<Message>({ text: 'Refresh to load a value.' });
@@ -102,6 +103,16 @@ export function useMarketData(holdings: Holding[]) {
     function updateValue(id: number, state: ValueState) {
         currentValues.current = new Map(currentValues.current).set(id, state);
         setValues(currentValues.current);
+    }
+
+    function invalidateValuations() {
+        valuationVersion.current++;
+        currentValues.current = new Map();
+        setValues(currentValues.current);
+        setCoverage(null);
+        setValueMessage({ text: '' });
+        setOverviewSnapshot(null);
+        setOverviewMessage({ text: 'Refresh to load a value.' });
     }
 
     function markUnavailable(id: number, message: string) {
@@ -174,14 +185,17 @@ export function useMarketData(holdings: Holding[]) {
     async function refreshHoldingValue({ position_id: id, symbol }: Holding) {
         const previous = currentValues.current.get(id);
         if ((currentBatch.current && currentBatch.current !== 'prices') || previous?.pending || !Number.isSafeInteger(id)) return;
+        const version = valuationVersion.current;
         updateValue(id, { snapshot: previous?.snapshot, pending: true });
         try {
             const snapshot = await withTimeout(15000, signal => api.holdingValue(id, signal));
+            if (version !== valuationVersion.current) return;
             if (!hasQuoteMetadata(snapshot, symbol) || !isPositiveDecimalText(snapshot.value)) {
                 throw new Error('Value response could not be verified.');
             }
             updateValue(id, { snapshot });
         } catch (error) {
+            if (version !== valuationVersion.current) return;
             const status = statusOf(error);
             const fallback = status === 404 ? 'Holding unavailable. Refresh your holdings.'
                 : status === 429 ? 'Quote limit reached. Try again later.' : 'Value unavailable. Try again later.';
@@ -200,10 +214,12 @@ export function useMarketData(holdings: Holding[]) {
     }
 
     async function loadAllValues() {
+        const version = valuationVersion.current;
         setCoverage(null);
         setValueMessage({ text: 'Fetching quotes for all accounts…' });
         try {
             const rows = validatedBatch(await withTimeout(batchTimeout, api.batchValues), holdings);
+            if (version !== valuationVersion.current) return false;
             let priced = 0;
             for (const row of rows) {
                 if (row.status === 'priced') {
@@ -219,6 +235,7 @@ export function useMarketData(holdings: Holding[]) {
                 tone: unavailable ? 'partial' : 'success' });
             return true;
         } catch (error) {
+            if (version !== valuationVersion.current) return false;
             for (const { position_id: id } of holdings) {
                 if (currentValues.current.get(id)?.snapshot) markUnavailable(id, 'Batch refresh failed.');
             }
@@ -242,14 +259,17 @@ export function useMarketData(holdings: Holding[]) {
     }
 
     async function loadSnapshot() {
+        const version = valuationVersion.current;
         setOverviewMessage({ text: overviewSnapshot ? 'Refreshing. Showing previous snapshot.' : 'Refreshing snapshot…' });
         try {
             const snapshot = await withTimeout(batchTimeout, api.snapshot);
+            if (version !== valuationVersion.current) return false;
             const message = snapshotMessage(snapshot);
             setOverviewSnapshot(snapshot);
             setOverviewMessage(message);
             return snapshot.status !== 'empty';
         } catch (error) {
+            if (version !== valuationVersion.current) return false;
             const rateLimited = statusOf(error) === 429;
             const message = rateLimited ? 'Quote limit reached. Try again later.' : 'Could not refresh the portfolio snapshot.';
             const previous = overviewSnapshot ? ' Showing previous snapshot.' : '';
@@ -261,6 +281,6 @@ export function useMarketData(holdings: Holding[]) {
     return {
         quotes, values, batch, valuationBlocked: Boolean(batch) || hasPending(quotes.values()) || hasPending(values.values()),
         quoteMessage, valueMessage, overviewMessage, overviewSnapshot, coverage, priceBatchLabel,
-        refreshQuote, refreshAllPrices, refreshHoldingValue, refreshAllValues, refreshSnapshot,
+        refreshQuote, refreshAllPrices, refreshHoldingValue, refreshAllValues, refreshSnapshot, invalidateValuations,
     };
 }

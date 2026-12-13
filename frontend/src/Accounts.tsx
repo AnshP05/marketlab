@@ -72,7 +72,7 @@ export function Accounts({ portfolio, visible }: Omit<PanelProps, "market">) {
                           </div>
                           <div className="account-card-footer">
                               <p className="account-card-meta" data-account={account.id}>
-                                  {portfolio.holdingsLoaded ? `${count} opening position${count === 1 ? "" : "s"}` : "Loading opening positions…"}
+                                  {portfolio.holdingsLoaded ? `${count} holding${count === 1 ? "" : "s"}` : "Loading holdings…"}
                               </p>
                               <button id={`rename-account-${account.id}`} type="button" className="button quiet small"
                                   disabled={accountWritePending || portfolio.loadingAccounts} aria-expanded={editingId === account.id}

@@ -10,7 +10,7 @@ import { usePortfolio } from './usePortfolio';
 import './styles.css';
 
 const views = {
-    overview: { label: 'Overview', icon: 'grid', title: 'Portfolio overview', description: 'Investment accounts and recorded opening positions.' },
+    overview: { label: 'Overview', icon: 'grid', title: 'Portfolio overview', description: 'Investment accounts and current holdings.' },
     holdings: { label: 'Holdings', icon: 'table', title: 'Your holdings', description: 'View exact share quantities and refresh stock quotes.' },
     accounts: { label: 'Accounts', icon: 'wallet', title: 'Investment accounts', description: 'Create and view your investment accounts.' },
 };

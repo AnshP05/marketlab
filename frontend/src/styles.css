@@ -359,6 +359,8 @@ body[data-view="overview"] h1 {
     gap: var(--gap);
     margin-bottom: var(--gap);
 }
+.holding-entry-panels { display: grid; gap: var(--gap); min-width: 0; }
+.buy-activity { margin-bottom: var(--gap); }
 .panel {
     min-width: 0;
     border: 1px solid var(--line);

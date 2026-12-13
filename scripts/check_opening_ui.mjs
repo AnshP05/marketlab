@@ -587,7 +587,9 @@ with sqlite3.connect(sys.argv[1]) as connection:
     execFileSync(python, ['-B', '-c', `
 import sqlite3,sys
 with sqlite3.connect(sys.argv[1]) as connection:
+    connection.execute('DELETE FROM trades')
     connection.execute('DELETE FROM opening_positions')
+    connection.execute('DELETE FROM positions')
     connection.execute('DELETE FROM accounts')
 `, database]);
     await evaluate(`globalThis.beforeEmptyReload=true`);
@@ -606,6 +608,63 @@ with sqlite3.connect(sys.argv[1]) as connection:
     await until(`document.getElementById('account-create-status').dataset.state==='success' && !document.getElementById('open-holding').disabled`);
     assert.equal(await evaluate(`document.getElementById('account-id').selectedOptions[0].textContent`), 'Synthetic First');
     console.log('PASS: empty snapshot makes no quote calls and creating a first account enables the holding form.');
+
+    const buyAccount = await evaluate(`document.getElementById('account-id').value`);
+    await enter(buyAccount, 'SYNTHA', '2.25');
+    await until(`document.getElementById('position-count').textContent === '1'`);
+    const buyForm = "document.getElementById('buy-form')";
+    const buyStatus = "document.getElementById('buy-write-status')";
+    const buyCount = "document.querySelectorAll('#buy-activity-list tr').length";
+    const sharesFor = ticker => `Array.from(document.querySelectorAll('#opening-positions-list tr')).find(row => row.querySelector('.symbol')?.textContent === '${ticker}')?.querySelector('.quantity').textContent`;
+    await evaluate(`globalThis.buyRequests = []; globalThis.buyOriginalFetch = fetch;
+        globalThis.fetch = (url, options) => {
+            if (url === '/api/v1/holdings/buys' && options?.method === 'POST') buyRequests.push(JSON.parse(options.body));
+            return buyOriginalFetch(url, options);
+        };
+        document.getElementById('buy-account').value = '${buyAccount}';
+        document.getElementById('buy-ticker').value = 'SYNTHA';
+        document.getElementById('buy-quantity').value = '0.75';
+        document.getElementById('buy-price').value = '0';
+        ${buyForm}.requestSubmit()`);
+    assert.match(await evaluate(`${buyStatus}.textContent`), /positive fill price/);
+    assert.equal(await evaluate('buyRequests.length'), 0);
+    await evaluate(`document.getElementById('buy-price').value = '50.250000000000000001'; ${buyForm}.requestSubmit(); ${buyForm}.requestSubmit()`);
+    await until(`${buyStatus}.dataset.state === 'success' && ${sharesFor('SYNTHA')} === '3' && ${buyCount} === 1`);
+    assert.deepEqual(await evaluate('buyRequests'), [{ account_id: Number(buyAccount), ticker: 'SYNTHA', quantity: '0.75', price: '50.250000000000000001' }]);
+    assert.match(await evaluate(`document.getElementById('buy-activity-list').textContent`), /USD 50\.250000000000000001/);
+
+    await evaluate(`(() => {
+        const field = document.getElementById('buy-ticker');
+        field.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'synthetic company');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until(`document.getElementById('buy-ticker-match-0')?.textContent.includes('SYNTHB')`);
+    await evaluate(`document.getElementById('buy-ticker-match-0').click();
+        document.getElementById('buy-quantity').value = '1.5'; document.getElementById('buy-price').value = '10.25';
+        ${buyForm}.requestSubmit()`);
+    await until(`${buyStatus}.dataset.state === 'success' && ${sharesFor('SYNTHB')} === '1.5' && ${buyCount} === 2`);
+    await evaluate(`document.querySelector('[data-quote-cell="SYNTHB"]').closest('tr').querySelector('.value-refresh').click()`);
+    await until(`document.querySelector('[data-quote-cell="SYNTHB"]').closest('tr').querySelector('.holding-value-amount').textContent === 'USD 18.518518351851851835'`);
+    await evaluate(`document.getElementById('buy-ticker').value = 'SYNTHB';
+        document.getElementById('buy-quantity').value = '0.5'; document.getElementById('buy-price').value = '11';
+        ${buyForm}.requestSubmit()`);
+    await until(`${buyStatus}.dataset.state === 'success' && ${sharesFor('SYNTHB')} === '2' && ${buyCount} === 3`);
+    assert.equal(await evaluate(`document.querySelector('[data-quote-cell="SYNTHB"]').closest('tr').querySelector('.holding-value-amount').textContent`), '—');
+    assert.equal(await evaluate(`document.getElementById('position-count').textContent`), '2');
+    const buyProcessId = server.process.pid;
+    await stop(server.process);
+    server = await startBackend();
+    assert.notEqual(server.process.pid, buyProcessId);
+    await cdp('Page.navigate', { url: server.address });
+    await until(`${sharesFor('SYNTHA')} === '3' && ${sharesFor('SYNTHB')} === '2' && ${buyCount} === 3`);
+    execFileSync(python, ['-B', '-c', `
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as connection:
+    assert connection.execute('SELECT symbol, quantity_micros FROM opening_positions').fetchall() == [('SYNTHA', 2250000)]
+    assert connection.execute('SELECT COUNT(DISTINCT position_id), COUNT(*) FROM trades').fetchone() == (2, 3)
+`, database]);
+    console.log('PASS: record first and repeat buys, exact fills, ticker picker, duplicate-submit guard, updated holdings and activity, and backend restart.');
     console.log('All data was synthetic. No application backend source or portfolio database was modified.');
 } finally {
     if (socket) socket.close();

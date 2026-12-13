@@ -5,14 +5,14 @@ import { TickerField } from './TickerField';
 export function Holdings({ portfolio, market, visible }: PanelProps) {
     const shown = portfolio.holdings.filter(holding => !portfolio.filter || String(holding.account_id) === portfolio.filter);
     const emptyMessage = portfolio.holdingsLoaded
-        ? portfolio.filter ? "No opening positions in this account yet." : "No opening positions yet. Add your first holding to get started."
-        : portfolio.holdingsMessage.tone === "error" ? "Saved positions could not be loaded. Try refreshing holdings." : "Loading your opening positions…";
+        ? portfolio.filter ? "No holdings in this account yet." : "No holdings yet. Add an opening holding or record a buy."
+        : portfolio.holdingsMessage.tone === "error" ? "Saved positions could not be loaded. Try refreshing holdings." : "Loading your holdings…";
     return (
         <>
         <div className="workspace-grid view-block" data-views="overview holdings" hidden={!visible}>
             <section className="panel positions-panel" aria-labelledby="positions-title">
               <div className="panel-heading">
-                <h2 id="positions-title">Opening holdings<span id="position-count" className="count">{portfolio.holdingsLoaded ? portfolio.holdings.length : "—"}</span></h2>
+                <h2 id="positions-title">Current holdings<span id="position-count" className="count">{portfolio.holdingsLoaded ? portfolio.holdings.length : "—"}</span></h2>
                 <div className="holding-actions">
                   <select id="portfolio-account" ref={portfolio.filterSelect} onChange={event => portfolio.setFilter(event.currentTarget.value)} className="filter" aria-label="Filter positions by account">
                     <option value="">All accounts</option>
@@ -35,7 +35,7 @@ export function Holdings({ portfolio, market, visible }: PanelProps) {
               <p className="quote-help">Prices and holding values refresh on demand and show the time of the quote used.<span className="mobile-hint">Scroll across the table to see shares and holding values.</span></p>
               <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="positions-title">
                 <table>
-                  <caption className="visually-hidden">Saved opening positions with latest price, exact shares and market value per holding</caption>
+                      <caption className="visually-hidden">Current holdings with latest price, exact shares and market value per holding</caption>
                   <thead>
                     <tr>
                       <th scope="col">Asset</th>
@@ -52,7 +52,7 @@ export function Holdings({ portfolio, market, visible }: PanelProps) {
               </div>
               <div id="positions-empty" className="empty" hidden={shown.length > 0}>{emptyMessage}</div>
               <div className="table-footer">
-                <span id="positions-summary">{portfolio.holdingsLoaded ? `${shown.length} opening position${shown.length === 1 ? "" : "s"} shown` : "Waiting for saved positions"}</span>
+                <span id="positions-summary">{portfolio.holdingsLoaded ? `${shown.length} holding${shown.length === 1 ? "" : "s"} shown` : "Waiting for saved positions"}</span>
                 <button id="get-opening-positions" disabled={portfolio.loadingHoldings} onClick={portfolio.loadHoldings} className="button quiet small" type="button">
                   <svg className="icon" aria-hidden="true"><use href="#i-refresh"/></svg>Refresh holdings
                 </button>
@@ -60,6 +60,7 @@ export function Holdings({ portfolio, market, visible }: PanelProps) {
               <Status id="quote-status" message={market.quoteMessage}/>
               <Status id="status-label" message={portfolio.holdingsMessage}/>
             </section>
+            <div className="holding-entry-panels">
             <section className="panel form-panel" id="new-position" aria-labelledby="new-position-title">
               <div className="panel-heading">
                 <h2 id="new-position-title">Add an opening holding</h2>
@@ -79,13 +80,84 @@ export function Holdings({ portfolio, market, visible }: PanelProps) {
                   <input id="quantity" name="quantity" type="text" inputMode="decimal" placeholder="e.g. 2.25" autoComplete="off" required aria-describedby="quantity-hint" />
                   <p className="field-hint" id="quantity-hint">Exact quantities, up to 6 decimal places.</p>
                 </div>
-                <button className="button primary" id="open-holding" type="submit" disabled={!portfolio.accountsAvailable || portfolio.savingHolding}>{portfolio.savingHolding ? "Saving…" : "Save opening holding"}</button>
+                <button className="button primary" id="open-holding" type="submit" disabled={!portfolio.accountsAvailable || portfolio.savingHolding || portfolio.savingBuy}>{portfolio.savingHolding ? "Saving…" : "Save opening holding"}</button>
                 <Status id="open-holdings-list" message={portfolio.holdingWriteMessage}/>
               </form>
               <p className="notice"><svg className="icon" aria-hidden="true"><use href="#i-lock"/></svg>Records an existing holding without placing a trade.</p>
             </section>
+            <BuyForm portfolio={portfolio} market={market}/>
+            </div>
           </div>
+          <BuyActivity portfolio={portfolio} visible={visible}/>
         </>
+    );
+}
+
+function BuyForm({ portfolio, market }: Pick<PanelProps, 'portfolio' | 'market'>) {
+    return (
+        <section className="panel form-panel" aria-labelledby="record-buy-title">
+            <div className="panel-heading">
+                <h2 id="record-buy-title">Record a buy</h2>
+                <svg className="icon form-accent" aria-hidden="true"><use href="#i-plus"/></svg>
+            </div>
+            <form id="buy-form" className="form-body" aria-busy={portfolio.savingBuy || undefined}
+                onSubmit={event => void portfolio.saveBuy(event, market.invalidateValuations)}>
+                <div className="field">
+                    <label htmlFor="buy-account">Investment account</label>
+                    <select id="buy-account" name="account_id" required disabled={!portfolio.accountsAvailable}>
+                        <option value="">Select an account</option>
+                        <AccountOptions accounts={portfolio.accounts}/>
+                    </select>
+                </div>
+                <TickerField id="buy-ticker"/>
+                <div className="field">
+                    <label htmlFor="buy-quantity">Number of shares</label>
+                    <input id="buy-quantity" name="quantity" type="text" inputMode="decimal" placeholder="e.g. 3.25" autoComplete="off" required/>
+                </div>
+                <div className="field">
+                    <label htmlFor="buy-price">Fill price per share (USD)</label>
+                    <input id="buy-price" name="price" type="text" inputMode="decimal" placeholder="e.g. 50.25" autoComplete="off" required/>
+                </div>
+                <button id="record-buy" className="button primary" type="submit"
+                    disabled={!portfolio.accountsAvailable || portfolio.savingHolding || portfolio.savingBuy}>
+                    {portfolio.savingBuy ? 'Recording…' : 'Record buy'}
+                </button>
+                <Status id="buy-write-status" message={portfolio.buyWriteMessage}/>
+            </form>
+            <p className="notice"><svg className="icon" aria-hidden="true"><use href="#i-lock"/></svg>Records a purchase made through your broker.</p>
+        </section>
+    );
+}
+
+function BuyActivity({ portfolio, visible }: Omit<PanelProps, 'market'>) {
+    const buys = portfolio.buys.filter(buy => !portfolio.filter || String(buy.account_id) === portfolio.filter);
+    return (
+        <section className="panel buy-activity" hidden={!visible} aria-labelledby="buy-activity-title">
+            <div className="panel-heading">
+                <h2 id="buy-activity-title">Buy activity</h2>
+                <button className="button quiet small" type="button" disabled={portfolio.loadingBuys}
+                    onClick={() => void portfolio.loadBuys()}>Refresh activity</button>
+            </div>
+            <Status className="accounts-status status" message={portfolio.buyListMessage}/>
+            {portfolio.buysLoaded && !buys.length && <p className="empty">No purchases recorded for this view.</p>}
+            {Boolean(buys.length) && (
+                <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="buy-activity-title">
+                    <table>
+                        <thead>
+                            <tr><th scope="col">Ticker</th><th scope="col">Account</th><th scope="col">Shares</th><th scope="col">Fill price per share</th></tr>
+                        </thead>
+                        <tbody id="buy-activity-list">
+                            {buys.map(buy => (
+                                <tr key={buy.trade_id}>
+                                    <td className="symbol">{buy.symbol}</td><td className="account-name">{buy.account_name}</td>
+                                    <td className="quantity">{buy.shares}</td><td className="quantity">USD {buy.price}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </section>
     );
 }
 

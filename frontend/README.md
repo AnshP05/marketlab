@@ -40,6 +40,23 @@ Use **Rename** on an investment account to edit its display name. A successful
 rename refreshes the account options and holding labels while retaining the
 selected account and its positions. The API reports conflicting names.
 
+Use **Record a buy** on Holdings to log a purchase made at your broker. Enter
+the exact share quantity and USD fill price per share. Current holdings include
+recorded buys, and each fill appears in **Buy activity**. This first slice
+lists purchases in the order they were recorded.
+
+An existing database needs the ledger upgrade before accepting buys. Stop the
+backend and make a backup before running the upgrade. Pass the database path
+explicitly:
+
+```sh
+cd backend
+.venv/bin/python -B -m database.migrate /absolute/path/to/marketlab.db
+```
+
+A fresh database created from `backend/database/schema.sql` already has the
+tables. The upgrade preserves opening holdings and their IDs.
+
 ## Checks
 
 ```sh

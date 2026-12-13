@@ -1,14 +1,17 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from repository import accounts, holdings
 from portfolio.quantity import convert_shares_to_millionths, convert_millionths_to_shares
-from portfolio.errors import InvalidAccountNameError, InvalidPositionIdError, FinnHubAPIError, FinnHubRateLimitError
+from portfolio.errors import (
+    FinnHubAPIError, FinnHubRateLimitError, InvalidAccountNameError,
+    InvalidPositionIdError, InvalidPriceError, InvalidQuantityError, InvalidTickerError,
+)
 from portfolio.models import BatchHoldingValue, HoldingValue, AccountValue
 from integrations import finnhub
 
 
 def get_holdings():
-    return []
+    return holding_records(holdings.list_current_positions())
 
 
 def get_accounts():
@@ -21,17 +24,15 @@ def open_holding(account_id : int, ticker : str, quantity : str):
     return position_id
 
 def get_opening_positions():
-    opening_positions_micros = holdings.list_opening_positions()
-    opening_positions = []
-    for position_id, account_id, account_name, symbol, quantity_micros in opening_positions_micros:
-        opening_positions.append({
-                                    "position_id": position_id, 
-                                    "account_id":account_id, 
-                                    "account_name": account_name, 
-                                    "symbol": symbol, 
-                                    "shares": convert_millionths_to_shares(quantity_micros)
-                                })
-    return opening_positions
+    return holding_records(holdings.list_opening_positions())
+
+
+def holding_records(rows):
+    return [
+        {"position_id": position_id, "account_id": account_id, "account_name": account_name,
+         "symbol": symbol, "shares": convert_millionths_to_shares(quantity_micros)}
+        for position_id, account_id, account_name, symbol, quantity_micros in rows
+    ]
 
 def open_account(name):
     clean_name = name.strip()
@@ -62,7 +63,7 @@ def get_holding_value(position_id : int) -> HoldingValue:
     )
 
 def get_holdings_value_all() -> list[BatchHoldingValue]:
-    positions = holdings.list_opening_positions()
+    positions = holdings.list_current_positions()
     symbols = set()
     for pos in positions:
         symbols.add(pos[3])
@@ -137,12 +138,6 @@ def get_value_of_portfolio():
 def get_value_by_account() -> list[AccountValue]:
     pass
 
-# Return a list of Account values. Use a hashmap(account_id to object) iterate through the BatchHoldingValue list
-# and keep adding and updating values. Account Value should hold account id, value of account, holdings priced, 
-# total holdings, list of missing holdings? We can hold off on that last one, i guess we could also have an as_of
-# iterate through the holdings, then at each step check if the correspoding account_id is present in the map.
-# if it is, then append and update the object with relavant details. If not, create the object with, and add
-# to the hash map
 def summarize_accounts(holdings_list : list[BatchHoldingValue]) -> list[AccountValue]:
     if not holdings_list:
         return []
@@ -179,3 +174,28 @@ def rename_account(account_id: int, new_name: str):
     if not name:
         raise InvalidAccountNameError("Account Name cannot be empty")
     return accounts.rename_account(account_id, name)
+
+
+def buy(account_id: int, ticker: str, price: str, quantity: str) -> dict[str, int]:
+    ticker = ticker.strip()
+    if not ticker:
+        raise InvalidTickerError("Ticker cannot be blank.")
+    try:
+        fill_price = Decimal(price)
+    except InvalidOperation as error:
+        raise InvalidPriceError("Price must be a positive decimal amount.") from error
+    if not fill_price.is_finite() or fill_price <= 0:
+        raise InvalidPriceError("Price must be a positive decimal amount.")
+    quantity_micros = convert_shares_to_millionths(quantity)
+    if quantity_micros > 2**63 - 1:
+        raise InvalidQuantityError("Share quantity exceeds the supported limit.")
+    return holdings.insert_buy(account_id, ticker, quantity_micros, fill_price)
+
+
+def get_buys():
+    return [
+        {"trade_id": trade_id, "position_id": position_id, "account_id": account_id,
+         "account_name": account_name, "symbol": symbol,
+         "shares": convert_millionths_to_shares(quantity_micros), "price": price}
+        for trade_id, position_id, account_id, account_name, symbol, quantity_micros, price in holdings.list_buys()
+    ]

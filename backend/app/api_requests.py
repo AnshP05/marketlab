@@ -12,3 +12,9 @@ class OpenAccountRequest(BaseModel):
 
 class RenameAccountRequest(BaseModel):
     name : str
+
+class BuyRequest(BaseModel):
+    account_id : int
+    ticker : str
+    quantity : str
+    price : str

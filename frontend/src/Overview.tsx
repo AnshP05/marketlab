@@ -87,7 +87,7 @@ export function Overview({ portfolio, market, visible }: PanelProps) {
           <section className="metrics view-block" data-views="overview" hidden={!visible} aria-label="Portfolio summary">
             <div className="metric">
               <span className="metric-icon" aria-hidden="true"><svg className="icon" aria-hidden="true"><use href="#i-grid"/></svg></span>
-              <div><p className="metric-label">Opening positions</p><p id="overview-positions" className="metric-value">{portfolio.holdingsLoaded ? portfolio.holdings.length : "—"}</p></div>
+              <div><p className="metric-label">Current holdings</p><p id="overview-positions" className="metric-value">{portfolio.holdingsLoaded ? portfolio.holdings.length : "—"}</p></div>
             </div>
             <div className="metric accounts-metric">
               <span className="metric-icon" aria-hidden="true"><svg className="icon" aria-hidden="true"><use href="#i-wallet"/></svg></span>

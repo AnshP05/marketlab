@@ -12,3 +12,12 @@ class FinnHubRateLimitError(FinnHubAPIError):
 
 class InvalidPositionIdError(ValueError):
     pass
+
+class InvalidTickerError(ValueError):
+    pass
+
+class InvalidPriceError(ValueError):
+    pass
+
+class TradeLedgerUnavailableError(RuntimeError):
+    pass

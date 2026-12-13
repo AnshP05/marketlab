@@ -1,21 +1,29 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, type Account, type Holding } from './api';
+import { api, ApiError, isPositiveDecimalText, type Account, type Buy, type Holding } from './api';
 
 export type Message = { text: string; tone?: 'success' | 'error' | 'partial' | 'stale' };
+
+const quantityPattern = /^[0-9]+(?:\.[0-9]{1,6})?$/;
+const quantityMessage = 'Enter a positive share quantity with up to 6 decimal places, such as 2.25.';
 
 export function usePortfolio() {
     const [accounts, setAccounts] = useState<Account[] | null>(null);
     const [holdings, setHoldings] = useState<Holding[] | null>(null);
+    const [buys, setBuys] = useState<Buy[] | null>(null);
     const [accountsMessage, setAccountsMessage] = useState<Message>({ text: 'Loading accounts…' });
     const [holdingsMessage, setHoldingsMessage] = useState<Message>({ text: '' });
     const [accountWriteMessage, setAccountWriteMessage] = useState<Message>({ text: '' });
     const [holdingWriteMessage, setHoldingWriteMessage] = useState<Message>({ text: '' });
+    const [buyWriteMessage, setBuyWriteMessage] = useState<Message>({ text: '' });
+    const [buyListMessage, setBuyListMessage] = useState<Message>({ text: '' });
     const [accountInvalid, setAccountInvalid] = useState(false);
     const [loadingAccounts, setLoadingAccounts] = useState(false);
     const [loadingHoldings, setLoadingHoldings] = useState(false);
     const [creatingAccount, setCreatingAccount] = useState(false);
     const [renamingAccount, setRenamingAccount] = useState(false);
     const [savingHolding, setSavingHolding] = useState(false);
+    const [savingBuy, setSavingBuy] = useState(false);
+    const [loadingBuys, setLoadingBuys] = useState(false);
     const [filter, setFilter] = useState('');
 
     const accountSelect = useRef<HTMLSelectElement>(null);
@@ -23,6 +31,7 @@ export function usePortfolio() {
     const selection = useRef({ account: '', filter: '' });
     const accountRead = useRef(0);
     const holdingsRead = useRef(0);
+    const buyRead = useRef(0);
     const pending = useRef({ account: false, holding: false });
 
     useLayoutEffect(() => {
@@ -62,23 +71,44 @@ export function usePortfolio() {
         setLoadingHoldings(true);
         setHoldingsMessage({ text: 'Refreshing positions…' });
         try {
-            const loaded = await api.openingPositions();
-            if (version !== holdingsRead.current) return;
+            const loaded = await api.holdings();
+            if (version !== holdingsRead.current) return false;
             setHoldings(loaded);
             setHoldingsMessage({ text: '' });
+            return true;
         } catch (error) {
-            if (version !== holdingsRead.current) return;
+            if (version !== holdingsRead.current) return false;
             setHoldingsMessage({ tone: 'error', text: error instanceof ApiError
                 ? `${error.message} Display has not been refreshed.`
                 : 'Unable to refresh positions. Display has not been refreshed.' });
+            return false;
         } finally {
             if (version === holdingsRead.current) setLoadingHoldings(false);
+        }
+    }
+
+    async function loadBuys() {
+        const version = ++buyRead.current;
+        setLoadingBuys(true);
+        setBuyListMessage({ text: 'Loading buy activity…' });
+        try {
+            const loaded = await api.buys();
+            if (version !== buyRead.current) return false;
+            setBuys(loaded);
+            setBuyListMessage({ text: '' });
+            return true;
+        } catch {
+            if (version === buyRead.current) setBuyListMessage({ text: 'Could not refresh buy activity.', tone: 'error' });
+            return false;
+        } finally {
+            if (version === buyRead.current) setLoadingBuys(false);
         }
     }
 
     useEffect(() => {
         void loadAccounts();
         void loadHoldings();
+        void loadBuys();
     }, []);
 
     async function createAccount(event: FormEvent<HTMLFormElement>) {
@@ -127,7 +157,9 @@ export function usePortfolio() {
             setAccounts(current => current?.map(account => account.id === id ? saved : account) ?? null);
             setHoldings(current => current?.map(holding => holding.account_id === id
                 ? { ...holding, account_name: saved.name } : holding) ?? null);
-            await Promise.all([loadAccounts(), loadHoldings()]);
+            setBuys(current => current?.map(buy => buy.account_id === id
+                ? { ...buy, account_name: saved.name } : buy) ?? null);
+            await Promise.all([loadAccounts(), loadHoldings(), loadBuys()]);
             return saved;
         } finally {
             pending.current.account = false;
@@ -147,8 +179,8 @@ export function usePortfolio() {
             setHoldingWriteMessage({ text: 'Select an account and enter a ticker symbol.', tone: 'error' });
             return;
         }
-        if (!/^[0-9]+(?:\.[0-9]{1,6})?$/.test(quantity) || !/[1-9]/.test(quantity)) {
-            setHoldingWriteMessage({ text: 'Enter a positive share quantity with up to 6 decimal places, such as 2.25.', tone: 'error' });
+        if (!quantityPattern.test(quantity) || !isPositiveDecimalText(quantity)) {
+            setHoldingWriteMessage({ text: quantityMessage, tone: 'error' });
             return;
         }
         pending.current.holding = true;
@@ -167,13 +199,56 @@ export function usePortfolio() {
         }
     }
 
+    async function saveBuy(event: FormEvent<HTMLFormElement>, onSaved: () => void) {
+        event.preventDefault();
+        const form = event.currentTarget;
+        if (pending.current.holding || !accountsAvailable || !form.reportValidity()) return;
+        const input = new FormData(form);
+        const accountId = Number(input.get('account_id'));
+        const ticker = String(input.get('ticker') ?? '').trim();
+        const quantity = String(input.get('quantity') ?? '').trim();
+        const price = String(input.get('price') ?? '').trim();
+        if (!Number.isSafeInteger(accountId) || accountId <= 0 || !ticker) {
+            setBuyWriteMessage({ text: 'Select an account and enter a ticker symbol.', tone: 'error' });
+            return;
+        }
+        if (!quantityPattern.test(quantity) || !isPositiveDecimalText(quantity)) {
+            setBuyWriteMessage({ text: quantityMessage, tone: 'error' });
+            return;
+        }
+        if (!isPositiveDecimalText(price)) {
+            setBuyWriteMessage({ text: 'Enter a positive fill price, such as 50.25.', tone: 'error' });
+            return;
+        }
+        pending.current.holding = true;
+        setSavingBuy(true);
+        setBuyWriteMessage({ text: 'Recording the buy…' });
+        try {
+            const saved = await api.saveBuy({ account_id: accountId, ticker, quantity, price });
+            if (!Number.isSafeInteger(saved?.trade_id) || saved.trade_id <= 0) throw new Error('Unconfirmed buy');
+            onSaved();
+            for (const fieldName of ['ticker', 'quantity', 'price']) {
+                (form.elements.namedItem(fieldName) as HTMLInputElement).value = '';
+            }
+            const refreshed = (await Promise.all([loadHoldings(), loadBuys()])).every(Boolean);
+            setBuyWriteMessage({ text: refreshed ? `Buy recorded for ${ticker}.` : 'Buy recorded. Refresh holdings and buy activity to see it.', tone: 'success' });
+        } catch (error) {
+            setBuyWriteMessage({ text: error instanceof ApiError
+                ? error.message : 'Could not confirm the buy. Check buy activity before trying again.', tone: 'error' });
+        } finally {
+            pending.current.holding = false;
+            setSavingBuy(false);
+        }
+    }
+
     const accountsAvailable = Boolean(accounts?.length) && !loadingAccounts && accountsMessage.tone !== 'error';
     return {
         accounts: accounts ?? [], holdings: holdings ?? [], holdingsLoaded: holdings !== null,
+        buys: buys ?? [], buysLoaded: buys !== null, buyListMessage, buyWriteMessage, savingBuy, loadingBuys,
         accountCount: accountsMessage.tone === 'error' ? '—' : accounts?.length ?? '—',
         accountsMessage, holdingsMessage, accountWriteMessage, holdingWriteMessage, accountInvalid,
         loadingAccounts, loadingHoldings, creatingAccount, renamingAccount, savingHolding, accountsAvailable,
-        accountSelect, filterSelect, filter, setFilter, loadAccounts, loadHoldings, createAccount, renameAccount, saveHolding,
+        accountSelect, filterSelect, filter, setFilter, loadAccounts, loadHoldings, loadBuys, createAccount, renameAccount, saveHolding, saveBuy,
         clearAccountError() { setAccountInvalid(false); setAccountWriteMessage({ text: '' }); },
     };
 }

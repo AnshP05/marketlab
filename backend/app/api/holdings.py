@@ -1,6 +1,9 @@
 from fastapi import APIRouter, HTTPException
-from portfolio.errors import InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError, FinnHubRateLimitError
-from app.api_requests import OpenHoldingRequest
+from portfolio.errors import (
+    FinnHubAPIError, FinnHubRateLimitError, InvalidPositionIdError,
+    InvalidPriceError, InvalidQuantityError, InvalidTickerError, TradeLedgerUnavailableError,
+)
+from app.api_requests import OpenHoldingRequest, BuyRequest
 import sqlite3
 from portfolio import service
 
@@ -8,7 +11,10 @@ router = APIRouter(prefix="/api/v1/holdings")
 
 @router.get("")
 def holdings():
-    return {"holdings" : service.get_holdings()}
+    try:
+        return {"holdings": service.get_holdings()}
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Unable to load holdings.") from error
 
 @router.get("/opening-positions")
 def opening_positions():
@@ -41,7 +47,7 @@ def open_holding(request: OpenHoldingRequest):
             detail=str(e)
         ) from e
     except sqlite3.IntegrityError as e:
-        if e.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+        if e.sqlite_errorcode in (sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY):
             raise HTTPException(
                         status_code=409,
                         detail="An opening position already exists for this account and ticker."
@@ -142,3 +148,25 @@ def portfolio_snapshot():
             "missing_symbols" : missing_symbols,
             "accounts" : account_values,
         }
+
+
+@router.post("/buys", status_code=201)
+def buy(request: BuyRequest):
+    try:
+        return service.buy(request.account_id, request.ticker, request.price, request.quantity)
+    except (InvalidTickerError, InvalidPriceError, InvalidQuantityError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except TradeLedgerUnavailableError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except sqlite3.Error as error:
+        if isinstance(error, sqlite3.IntegrityError) and error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
+            raise HTTPException(status_code=404, detail="Account not found.") from error
+        raise HTTPException(status_code=500, detail="Unable to save the buy.") from error
+
+
+@router.get("/buys")
+def buys():
+    try:
+        return {"buys": service.get_buys()}
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail="Unable to load buy activity.") from error
