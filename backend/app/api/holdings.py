@@ -1,23 +1,19 @@
-from decimal import Decimal
-
 from fastapi import APIRouter, HTTPException
 from portfolio.errors import InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError, FinnHubRateLimitError
-from portfolio.service import get_holding, get_accounts, get_holding_value, get_holdings, get_opening_positions
 from app.api_requests import OpenHoldingRequest
 import sqlite3
 from portfolio import service
-from portfolio.models import HoldingValue
 
 router = APIRouter(prefix="/api/v1/holdings")
 
 @router.get("")
 def holdings():
-    return {"holdings" : get_holdings()}
+    return {"holdings" : service.get_holdings()}
 
 @router.get("/opening-positions")
 def opening_positions():
     try:
-        opening_positions_list = get_opening_positions()
+        opening_positions_list = service.get_opening_positions()
     except sqlite3.Error as e:
         raise HTTPException(
             status_code=500,

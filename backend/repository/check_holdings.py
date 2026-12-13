@@ -8,6 +8,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from database import connection
 from repository import holdings
 from portfolio import service
 from portfolio.errors import InvalidQuantityError
@@ -37,7 +38,7 @@ def main():
             return connection
 
         # Replace only the connection factory; exercise the actual repository.
-        with patch.object(holdings, "get_connection", temporary_connection):
+        with patch.object(connection, "get_connection", temporary_connection):
             position_id = service.open_holding(2, "AAPL", "2.25")
             assert isinstance(position_id, int), "Expected a created row ID"
 
@@ -73,9 +74,9 @@ def main():
         finally:
             reader.close()
 
-        for connection in opened_connections:
+        for db in opened_connections:
             try:
-                connection.execute("SELECT 1")
+                db.execute("SELECT 1")
             except sqlite3.ProgrammingError:
                 continue
             raise AssertionError("Repository left a connection open")

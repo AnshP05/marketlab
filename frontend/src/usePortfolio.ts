@@ -14,6 +14,7 @@ export function usePortfolio() {
     const [loadingAccounts, setLoadingAccounts] = useState(false);
     const [loadingHoldings, setLoadingHoldings] = useState(false);
     const [creatingAccount, setCreatingAccount] = useState(false);
+    const [renamingAccount, setRenamingAccount] = useState(false);
     const [savingHolding, setSavingHolding] = useState(false);
     const [filter, setFilter] = useState('');
 
@@ -114,6 +115,26 @@ export function usePortfolio() {
         }
     }
 
+    async function renameAccount(id: number, name: string) {
+        if (pending.current.account) return;
+        pending.current.account = true;
+        setRenamingAccount(true);
+        try {
+            const saved = await api.renameAccount(id, name);
+            if (saved?.id !== id || typeof saved.name !== 'string' || !saved.name.trim()) {
+                throw new Error('Unconfirmed account rename');
+            }
+            setAccounts(current => current?.map(account => account.id === id ? saved : account) ?? null);
+            setHoldings(current => current?.map(holding => holding.account_id === id
+                ? { ...holding, account_name: saved.name } : holding) ?? null);
+            await Promise.all([loadAccounts(), loadHoldings()]);
+            return saved;
+        } finally {
+            pending.current.account = false;
+            setRenamingAccount(false);
+        }
+    }
+
     async function saveHolding(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         const form = event.currentTarget;
@@ -151,8 +172,8 @@ export function usePortfolio() {
         accounts: accounts ?? [], holdings: holdings ?? [], holdingsLoaded: holdings !== null,
         accountCount: accountsMessage.tone === 'error' ? '—' : accounts?.length ?? '—',
         accountsMessage, holdingsMessage, accountWriteMessage, holdingWriteMessage, accountInvalid,
-        loadingAccounts, loadingHoldings, creatingAccount, savingHolding, accountsAvailable,
-        accountSelect, filterSelect, filter, setFilter, loadAccounts, loadHoldings, createAccount, saveHolding,
+        loadingAccounts, loadingHoldings, creatingAccount, renamingAccount, savingHolding, accountsAvailable,
+        accountSelect, filterSelect, filter, setFilter, loadAccounts, loadHoldings, createAccount, renameAccount, saveHolding,
         clearAccountError() { setAccountInvalid(false); setAccountWriteMessage({ text: '' }); },
     };
 }

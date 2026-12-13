@@ -297,6 +297,41 @@ with sqlite3.connect(sys.argv[1]) as connection:
     await until(`!document.getElementById('create-account').disabled`);
     assert.match(await evaluate(`document.getElementById('account-create-status').textContent`), /Refresh accounts before trying again/);
     assert.equal(await evaluate(`pendingAccountSaves`), 1, 'Failed POST must not be automatically retried');
+    const renameButton = `document.getElementById('rename-account-${createdAccountId}')`;
+    const renameInput = "document.getElementById('account-rename-name')";
+    const renameForm = "document.getElementById('account-rename-form')";
+    const renameStatus = "document.getElementById('account-rename-status')";
+    const renamePath = `/api/v1/accounts/${createdAccountId}`;
+    await evaluate(`globalThis.renameRequests = []; globalThis.forceRenameConflict = false;
+        globalThis.fetch = (url, options) => {
+            if (url === '${renamePath}' && options?.method === 'PATCH') {
+                renameRequests.push([url, JSON.parse(options.body)]);
+                if (forceRenameConflict) return originalFetch(url, { ...options, body: JSON.stringify({ name: 'Synthetic Brokerage' }) });
+            }
+            return originalFetch(url, options);
+        };
+        document.getElementById('account-id').value = '${createdAccountId}';
+        document.getElementById('portfolio-account').value = '${createdAccountId}';
+        document.getElementById('portfolio-account').dispatchEvent(new Event('change', { bubbles: true }));
+        ${renameButton}.click()`);
+    assert.equal(await evaluate(`${renameInput}.value`), 'Synthetic Long-term');
+    await evaluate(`${renameInput}.value = '   '; ${renameForm}.requestSubmit()`);
+    assert.match(await evaluate(`${renameStatus}.textContent`), /more than spaces/);
+    await evaluate(`${renameInput}.value = 'sYnThEtIc BrOkErAgE'; ${renameForm}.requestSubmit()`);
+    assert.match(await evaluate(`${renameStatus}.textContent`), /already uses that name/);
+    assert.equal(await evaluate('renameRequests.length'), 0);
+    await evaluate(`forceRenameConflict = true; ${renameInput}.value = 'Synthetic Growth'; ${renameForm}.requestSubmit()`);
+    await until(`${renameStatus}.textContent.includes('Error 409')`);
+    assert.equal(await evaluate(`${renameInput}.value`), 'Synthetic Growth');
+    assert.equal(await evaluate(`${renameButton}.getAttribute('aria-label')`), 'Rename Synthetic Long-term');
+    await evaluate(`forceRenameConflict = false; ${renameInput}.value = '  Synthetic Growth  '; ${renameForm}.requestSubmit()`);
+    await until(`${renameStatus}.dataset.state === 'success' && !${renameForm}`);
+    assert.deepEqual(await evaluate('renameRequests'), [[renamePath, { name: 'Synthetic Growth' }], [renamePath, { name: 'Synthetic Growth' }]]);
+    assert.equal(await evaluate(`${renameButton}.getAttribute('aria-label')`), 'Rename Synthetic Growth');
+    assert.equal(await evaluate(`document.getElementById('account-id').selectedOptions[0].textContent`), 'Synthetic Growth');
+    assert.equal(await evaluate(`document.getElementById('portfolio-account').value`), createdAccountId);
+    assert.equal(await evaluate(`document.querySelector('#opening-positions-list .account-name').textContent`), 'Synthetic Growth');
+    console.log('PASS: account rename validates blank and duplicate names, handles a real 409, and preserves the selected account and holdings.');
     await evaluate(`globalThis.fetch=originalFetch; globalThis.beforeAccountReload=true`);
     await cdp('Page.reload', { ignoreCache: true });
     await until(`globalThis.beforeAccountReload===undefined && document.getElementById('account-count')?.textContent==='4' && document.getElementById('position-count')?.textContent==='4'`);
@@ -307,14 +342,14 @@ with sqlite3.connect(sys.argv[1]) as connection:
     await evaluate(`globalThis.beforeAccountRestart=true`);
     await cdp('Page.navigate', { url: server.address });
     await until(`globalThis.beforeAccountRestart===undefined && document.getElementById('account-count')?.textContent==='4' && document.getElementById('position-count')?.textContent==='4'`);
-    assert.equal(await evaluate(`Array.from(document.getElementById('account-id').options).find(option=>option.value===${JSON.stringify(createdAccountId)})?.textContent`), 'Synthetic Long-term');
+    assert.equal(await evaluate(`Array.from(document.getElementById('account-id').options).find(option=>option.value===${JSON.stringify(createdAccountId)})?.textContent`), 'Synthetic Growth');
     execFileSync(python, ['-B', '-c', `
 import sqlite3,sys
 with sqlite3.connect(sys.argv[1]) as connection:
-    assert connection.execute('SELECT name FROM accounts ORDER BY id').fetchall()==[('Synthetic Brokerage',),('Synthetic Retirement',),('Synthetic Long-term',),('Synthetic Reserve',)]
+    assert connection.execute('SELECT name FROM accounts ORDER BY id').fetchall()==[('Synthetic Brokerage',),('Synthetic Retirement',),('Synthetic Growth',),('Synthetic Reserve',)]
     assert connection.execute('SELECT quantity_micros FROM opening_positions ORDER BY id').fetchall()==[(2250000,), (1,), (9223372036854775807,), (1000001,)]
 `, database]);
-    console.log('PASS: create/read-failure distinction, pending-submit guard, ambiguous-save feedback, new account/holding browser reload and real backend restart.');
+    console.log('PASS: account creation and rename persist through browser reload and real backend restart.');
     // Existing views only. Navigation stays local and leaves the API state intact.
     await evaluate(`globalThis.navigationRequests=[];globalThis.navigationOriginalFetch=fetch;
         globalThis.fetch=(...args)=>{navigationRequests.push(args[0]);return navigationOriginalFetch(...args)};

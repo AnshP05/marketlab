@@ -1,14 +1,13 @@
 from fastapi import HTTPException, APIRouter
 from portfolio.errors import FinnHubAPIError, FinnHubRateLimitError
-from integrations.finnhub import fetch_quote, fetch_matching_symbols
-from portfolio.models import Quote
+from integrations import finnhub
 
 router = APIRouter(prefix="/api/v1")
 
 @router.get("/live-quotes")
 def get_live_quote(symbol: str):
     try:
-        quote = fetch_quote(symbol)
+        quote = finnhub.fetch_quote(symbol)
     except FinnHubRateLimitError as error:
         raise HTTPException(status_code=429, detail=str(error)) from error
     except FinnHubAPIError as e:
@@ -34,7 +33,7 @@ def matching_symbols(q : str):
         )
     q = q.strip()
     try:
-        matches = fetch_matching_symbols(q)
+        matches = finnhub.fetch_matching_symbols(q)
     except FinnHubAPIError as e:
         raise HTTPException(
             status_code=502,

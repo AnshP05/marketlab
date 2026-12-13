@@ -48,8 +48,8 @@ async function request<T>(path: string, options?: RequestInit, opaqueError = fal
     return data;
 }
 
-function post<T>(path: string, body: object) {
-    return request<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+function writeJson<T>(method: 'POST' | 'PATCH', path: string, body: object) {
+    return request<T>(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 
 function getMarketData<T>(path: string, signal: AbortSignal) {
@@ -58,9 +58,10 @@ function getMarketData<T>(path: string, signal: AbortSignal) {
 
 export const api = {
     accounts: async () => (await request<{ accounts: Account[] }>('/accounts')).accounts,
-    createAccount: (name: string) => post<{ account_id: number }>('/accounts', { name }),
+    createAccount: (name: string) => writeJson<{ account_id: number }>('POST', '/accounts', { name }),
+    renameAccount: (id: number, name: string) => writeJson<Account>('PATCH', `/accounts/${id}`, { name }),
     openingPositions: async () => (await request<{ 'opening-positions': Holding[] }>('/holdings/opening-positions'))['opening-positions'],
-    saveHolding: (input: OpeningInput) => post<{ position_id: number }>('/holdings/opening', input),
+    saveHolding: (input: OpeningInput) => writeJson<{ position_id: number }>('POST', '/holdings/opening', input),
     matchingSymbols: async (query: string, signal: AbortSignal) => {
         const data = await request<{ matches: SymbolMatch[] }>(`/matching-symbols?${new URLSearchParams({ q: query })}`, { signal });
         if (!Array.isArray(data?.matches) || data.matches.some(match =>

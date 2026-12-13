@@ -36,6 +36,10 @@ Choose a result by click or with the arrow keys and Enter. The form also accepts
 a manually entered ticker. Search uses `/api/v1/matching-symbols` and shows
 separate messages for no matches and a failed lookup.
 
+Use **Rename** on an investment account to edit its display name. A successful
+rename refreshes the account options and holding labels while retaining the
+selected account and its positions. The API reports conflicting names.
+
 ## Checks
 
 ```sh

@@ -9,3 +9,6 @@ class OpenHoldingRequest(BaseModel):
 
 class OpenAccountRequest(BaseModel):
     name: str
+
+class RenameAccountRequest(BaseModel):
+    name : str

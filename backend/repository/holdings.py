@@ -1,29 +1,28 @@
-from database.connection import get_connection, close_connection
+from database import connection
 from portfolio.models import Holding
-from integrations.finnhub import fetch_quote
 
 
 def insert_opening_position_in_database(account_id: int, ticker: str, quantity: int):
     # Create the connection, execute the query to insert into the table of opening positions,
     # commit, and return the ID 
-    connection = get_connection()
+    db = connection.get_connection()
     try:
         sql = """
             INSERT INTO opening_positions (account_id, symbol, quantity_micros)
             VALUES (?, ?, ?)
         """
-        cursor = connection.execute(sql, (account_id, ticker, quantity))
-        connection.commit()
+        cursor = db.execute(sql, (account_id, ticker, quantity))
+        db.commit()
         return cursor.lastrowid
     except:
         raise
         
     finally:
-        close_connection(connection)
+        connection.close_connection(db)
 
 def list_opening_positions():
     #Create the connection, execute the query and return it
-    connection = get_connection()
+    db = connection.get_connection()
     try:
         query = """
                 SELECT
@@ -37,21 +36,21 @@ def list_opening_positions():
                     ON opening_positions.account_id = accounts.id
                 ORDER BY opening_positions.account_id, opening_positions.id;
         """
-        cursor = connection.execute(query)
+        cursor = db.execute(query)
         rows = cursor.fetchall()
         return rows
     finally:
-        close_connection(connection)
+        connection.close_connection(db)
 
 def get_holding(position_id : int) -> Holding | None:
-    connection = get_connection()
+    db = connection.get_connection()
     try:
         query = """
                 SELECT id, symbol, quantity_micros
                 FROM opening_positions
                 WHERE id = ?
             """
-        cursor = connection.execute(query, (position_id,))
+        cursor = db.execute(query, (position_id,))
         row = cursor.fetchone()
         if row is None:
             return None
@@ -65,4 +64,4 @@ def get_holding(position_id : int) -> Holding | None:
         return holding
 
     finally:
-        close_connection(connection)
+        connection.close_connection(db)

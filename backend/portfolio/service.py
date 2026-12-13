@@ -1,11 +1,10 @@
 from decimal import Decimal
 
-from repository.accounts import list_accounts, open_account as insert_account
+from repository import accounts, holdings
 from portfolio.quantity import convert_shares_to_millionths, convert_millionths_to_shares
-from repository.holdings import insert_opening_position_in_database, list_opening_positions, get_holding
-from portfolio.errors import InvalidAccountNameError, InvalidQuantityError, InvalidPositionIdError, FinnHubAPIError, FinnHubRateLimitError
-from portfolio.models import BatchHoldingValue, Holding, Quote, HoldingValue, AccountValue
-from integrations.finnhub import fetch_quote
+from portfolio.errors import InvalidAccountNameError, InvalidPositionIdError, FinnHubAPIError, FinnHubRateLimitError
+from portfolio.models import BatchHoldingValue, HoldingValue, AccountValue
+from integrations import finnhub
 
 
 def get_holdings():
@@ -13,16 +12,16 @@ def get_holdings():
 
 
 def get_accounts():
-    return list_accounts()
+    return accounts.list_accounts()
 
 def open_holding(account_id : int, ticker : str, quantity : str):
     # convert quantity to micros, if sucessfull send it off to the repostitory
     quantity_micros = convert_shares_to_millionths(quantity)
-    position_id = insert_opening_position_in_database(account_id, ticker, quantity_micros)
+    position_id = holdings.insert_opening_position_in_database(account_id, ticker, quantity_micros)
     return position_id
 
 def get_opening_positions():
-    opening_positions_micros = list_opening_positions()
+    opening_positions_micros = holdings.list_opening_positions()
     opening_positions = []
     for position_id, account_id, account_name, symbol, quantity_micros in opening_positions_micros:
         opening_positions.append({
@@ -38,10 +37,10 @@ def open_account(name):
     clean_name = name.strip()
     if not clean_name:
         raise InvalidAccountNameError("Account name cannot be blank")
-    return insert_account(clean_name)
+    return accounts.open_account(clean_name)
 
 def get_holding_value(position_id : int) -> HoldingValue:
-    holding = get_holding(position_id)
+    holding = holdings.get_holding(position_id)
     if holding is None:
         raise InvalidPositionIdError("Invalid Position Id.")
 
@@ -49,7 +48,7 @@ def get_holding_value(position_id : int) -> HoldingValue:
     shares = Decimal(convert_millionths_to_shares(holding.quantity_micros))
     position_id = holding.position_id
 
-    quote = fetch_quote(symbol)
+    quote = finnhub.fetch_quote(symbol)
 
     holding_value = Decimal(quote.price * shares)
 
@@ -63,7 +62,7 @@ def get_holding_value(position_id : int) -> HoldingValue:
     )
 
 def get_holdings_value_all() -> list[BatchHoldingValue]:
-    positions = list_opening_positions()
+    positions = holdings.list_opening_positions()
     symbols = set()
     for pos in positions:
         symbols.add(pos[3])
@@ -71,7 +70,7 @@ def get_holdings_value_all() -> list[BatchHoldingValue]:
     holdings_value = []
     for symbol in symbols:
         try:
-            quote = fetch_quote(str(symbol))
+            quote = finnhub.fetch_quote(str(symbol))
             quote_map[symbol] = quote
         except FinnHubRateLimitError:
             raise
@@ -174,3 +173,9 @@ def summarize_accounts(holdings_list : list[BatchHoldingValue]) -> list[AccountV
                 )
             accounts[holding.account_id] = cur_account
     return list(accounts.values())
+
+def rename_account(account_id: int, new_name: str):
+    name = new_name.strip()
+    if not name:
+        raise InvalidAccountNameError("Account Name cannot be empty")
+    return accounts.rename_account(account_id, name)

@@ -614,7 +614,9 @@ select.filter { width: auto; max-width: 170px; min-height: 34px; font-size: 12px
 .account-card-top { display: flex; align-items: center; gap: 9px; }
 .account-card-top .asset-icon { color: var(--violet); background: #3d285d; border-color: var(--violet-edge); }
 .account-card-top strong { font-size: 13px; font-weight: 630; }
-.account-card-meta { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
+.account-card-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px 10px; margin-top: 9px; }
+.account-card-meta { color: var(--muted); font-size: 12px; }
+.account-rename-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .account-create { border-top: 1px solid var(--line); padding: 15px var(--pad) 17px; }
 .account-field-group { max-width: 580px; }
 .account-create-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; align-items: end; }
